@@ -1,29 +1,25 @@
+
 # Notes-Android
 
-This Android App is an AI-built project using GPT-5.4 in Codex, ported from [NotesFrontend (Vue3-Web)](https://github.com/simon-hale/NotesFrontend)
+This Android App is an AI-built project by using GPT-5 & GPT-6 series, ported from [NotesFrontend (Vue3-Web)](https://github.com/simon-hale/NotesFrontend)
 
 1. Environment
 
-   - Open the project from the repository root: `your:\project\path\app`
-
-   - Import with Android Studio using the included Gradle Wrapper
-
-   - Install:
-     - Android SDK Platform 35
-     - Android SDK Platform 36.1
-
+    - Open the repository root (the directory containing `settings.gradle.kts` and `gradlew`), not the `app` subdirectory.
+    - Import the project using the included Gradle Wrapper.
+    - Install Android SDK Platform 37 to match `compileSdk = 37`.
+    - Let Android Gradle Plugin manage the compatible SDK Build-Tools version. AGP 9.2.0 defaults to Build-Tools 36.0.0.
 
 2. local.properties
 
    Create `local.properties` in the repository root:
 
    ```properties
-   sdk.dir=your:\SDK\path
+   sdk.dir=C:/Users/YourName/AppData/Local/Android/Sdk
    notes.baseUrl=https://your-domain.example.com
    ```
 
-   - `sdk.dir`: local Android SDK path
-
-   - `notes.baseUrl`: backend base URL
+    - `sdk.dir`: local Android SDK path
+    - `notes.baseUrl`: backend base URL
 
    `local.properties` is local-only and must not be committed.

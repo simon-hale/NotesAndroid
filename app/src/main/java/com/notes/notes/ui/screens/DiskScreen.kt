@@ -1684,42 +1684,40 @@ private fun UploadBottomSheet(
                     val hasUploadCandidates =
                         uploadCandidates.isNotEmpty()
 
+                    val canModifyUploadCandidates =
+                        !transferActionBusy && !isUploading
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement =
-                            Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         SecondaryActionButton(
                             label = strings.fileDisk.pickFiles,
                             modifier = Modifier.weight(1f),
-                            enabled =
-                                !transferActionBusy &&
-                                        !isUploading,
+                            enabled = canModifyUploadCandidates,
                             onClick = onPickFiles,
                         )
 
-                        if (hasUploadCandidates) {
-                            SecondaryActionButton(
-                                label =
-                                    strings.fileDisk.clearSelectedFiles,
-                                modifier = Modifier.weight(1f),
-                                enabled =
-                                    !transferActionBusy &&
-                                            !isUploading,
-                                onClick = onClearCandidates,
-                            )
+                        SecondaryActionButton(
+                            label = strings.fileDisk.clearSelectedFiles,
+                            modifier = Modifier.weight(1f),
+                            enabled =
+                                canModifyUploadCandidates &&
+                                        hasUploadCandidates,
+                            onClick = onClearCandidates,
+                        )
 
-                            PrimaryActionButton(
-                                label = strings.common.upload,
-                                modifier = Modifier.weight(2f),
-                                enabled =
-                                    !transferActionBusy &&
-                                            !isUploading,
-                                onClick = onUpload,
-                            )
-                        }
+                        PrimaryActionButton(
+                            label = strings.common.upload,
+                            modifier = Modifier.weight(2f),
+                            enabled =
+                                canModifyUploadCandidates &&
+                                        hasUploadCandidates,
+                            onClick = onUpload,
+                        )
                     }
+
                 }
             }
         }
