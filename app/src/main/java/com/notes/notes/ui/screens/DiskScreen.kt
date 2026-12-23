@@ -36,15 +36,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
-import androidx.compose.material.icons.outlined.BrightnessAuto
-import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Inventory2
-import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -79,8 +76,6 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -97,7 +92,6 @@ import com.notes.notes.core.FileEntry
 import com.notes.notes.core.NotesUiState
 import com.notes.notes.core.SortDirection
 import com.notes.notes.core.SortKey
-import com.notes.notes.core.ThemeMode
 import com.notes.notes.core.UploadCandidate
 import com.notes.notes.core.UploadPhase
 import com.notes.notes.core.UploadTransferEntry
@@ -128,6 +122,7 @@ import com.notes.notes.ui.components.SelectionCheck
 import com.notes.notes.ui.components.StatusCard
 import com.notes.notes.ui.components.notesFeedback
 import com.notes.notes.ui.components.notesLabel
+import com.notes.notes.ui.components.themeModeIcon
 import com.notes.notes.ui.theme.LocalNotesExtraColors
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -211,7 +206,7 @@ fun DiskScreen(
                         },
                     )
                     ActionChip(
-                        icon = diskThemeModeIcon(uiState.settings.theme.mode),
+                        icon = themeModeIcon(uiState.settings.theme.mode),
                         contentDescription = strings.theme.mode,
                         stateDescription = uiState.settings.theme.mode.label(strings),
                         onClick = viewModel::toggleThemeMode,
@@ -1109,7 +1104,6 @@ private fun SheetAction(
 
 @Composable
 private fun TransferActions(
-    label: String,
     pause: Boolean,
     showToggle: Boolean,
     showDelete: Boolean,
@@ -1126,7 +1120,11 @@ private fun TransferActions(
     ) {
         if (showToggle) {
             SheetAction(
-                label = label, enabled = !busy,
+                label = when (language) {
+                    AppLanguage.ZH_CN -> if (pause) "全部暂停" else "全部继续"
+                    AppLanguage.EN_US -> if (pause) "Pause all" else "Resume all"
+                },
+                enabled = !busy,
                 icon = if (pause) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                 onClick = { if (pause) onPauseAll() else onResumeAll() },
             )
@@ -1310,15 +1308,6 @@ private fun DownloadTransfersBottomSheet(
 
     val hasResumable = uiState.disk.downloadTransfers.any { it.phase.isResumable }
 
-    val globalActionLabel =
-        when (uiState.settings.language) {
-            AppLanguage.ZH_CN ->
-                if (hasTransferring) "全部暂停" else "全部继续"
-
-            AppLanguage.EN_US ->
-                if (hasTransferring) "Pause all" else "Resume all"
-        }
-
     NotesModalBottomSheet(
         onDismissRequest = onDismiss,
     ) {
@@ -1334,7 +1323,7 @@ private fun DownloadTransfersBottomSheet(
                 style = MaterialTheme.typography.titleLarge,
             )
             TransferActions(
-                label = globalActionLabel, pause = hasTransferring,
+                pause = hasTransferring,
                 showToggle = hasTransferring || hasResumable,
                 showDelete = hasTransferring || hasResumable,
                 busy = busy, language = uiState.settings.language,
@@ -1648,20 +1637,11 @@ private fun UploadTransferPanel(
             it.phase != UploadPhase.METADATA_PENDING
         }
 
-    val globalActionLabel =
-        when (language) {
-            AppLanguage.ZH_CN ->
-                if (hasTransferring) "全部暂停" else "全部继续"
-
-            AppLanguage.EN_US ->
-                if (hasTransferring) "Pause all" else "Resume all"
-        }
-
     Column(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         TransferActions(
-            label = globalActionLabel, pause = hasTransferring,
+            pause = hasTransferring,
             showToggle = hasTransferring || hasPaused, showDelete = hasDeletable,
             busy = busy, language = language,
             onPauseAll = onPauseAll, onResumeAll = onResumeAll, onDeleteAll = onDeleteAll,
@@ -1689,6 +1669,9 @@ private fun UploadTransferPanel(
                 TransferProgressRow(
                     fileName = transfer.displayName,
                     progress = progress,
+                    statusLabel = if (transfer.phase == UploadPhase.METADATA_PENDING) {
+                        stringsFor(language).transfers.finalizingMetadata
+                    } else null,
                 ) {
                     when (transfer.phase) {
                         UploadPhase.TRANSFERRING -> {
@@ -1745,6 +1728,7 @@ private fun UploadTransferPanel(
 private fun TransferProgressRow(
     fileName: String,
     progress: Float?,
+    statusLabel: String? = null,
     actions: @Composable () -> Unit,
 ) {
     val (icon, iconTint) =
@@ -1778,9 +1762,10 @@ private fun TransferProgressRow(
                 overflow = TextOverflow.Ellipsis,
             )
 
-            if (progress != null) {
+            val label = statusLabel ?: progress?.let { "${(it.coerceIn(0f, 1f) * 100f).toInt()}%" }
+            if (label != null) {
                 Text(
-                    text = "${(progress.coerceIn(0f, 1f) * 100f).toInt()}%",
+                    text = label,
                     style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                     color = LocalNotesExtraColors.current.textMuted,
                 )
@@ -1918,9 +1903,6 @@ private sealed interface CancelTransferTarget {
     data object DownloadAll :
         CancelTransferTarget
 }
-
-/** The percent shown while a completed OSS object is still being registered on the backend. */
-private const val FINALIZING_PERCENT = 99
 
 @Composable
 private fun RenameDialog(
@@ -2206,10 +2188,4 @@ private fun openDownloadedFile(
             throw it
         }
     }
-}
-
-private fun diskThemeModeIcon(mode: ThemeMode) = when (mode) {
-    ThemeMode.SYSTEM -> Icons.Outlined.BrightnessAuto
-    ThemeMode.LIGHT -> Icons.Outlined.LightMode
-    ThemeMode.DARK -> Icons.Outlined.DarkMode
 }

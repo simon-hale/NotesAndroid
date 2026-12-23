@@ -25,11 +25,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AccountCircle
-import androidx.compose.material.icons.outlined.BrightnessAuto
-import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Visibility
@@ -77,6 +74,7 @@ import com.notes.notes.ui.components.SelectionCheck
 import com.notes.notes.ui.components.SettingsCard
 import com.notes.notes.ui.components.UserInitialAvatar
 import com.notes.notes.ui.components.notesLabel
+import com.notes.notes.ui.components.themeModeIcon
 import com.notes.notes.ui.theme.LocalNotesExtraColors
 import com.notes.notes.ui.theme.buildNotesThemeBundle
 
@@ -703,12 +701,6 @@ private fun AccountSummaryCard(
             }
         }
     }
-}
-
-private fun themeModeIcon(mode: ThemeMode) = when (mode) {
-    ThemeMode.SYSTEM -> Icons.Outlined.BrightnessAuto
-    ThemeMode.LIGHT -> Icons.Outlined.LightMode
-    ThemeMode.DARK -> Icons.Outlined.DarkMode
 }
 
 @Composable

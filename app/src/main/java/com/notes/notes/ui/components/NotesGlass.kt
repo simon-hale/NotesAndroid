@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -38,6 +39,7 @@ import dev.chrisbanes.haze.HazeSourceRetention
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.glass.*
 import dev.chrisbanes.haze.hazeSource
+import kotlinx.coroutines.awaitCancellation
 
 internal val LocalGlassSource = compositionLocalOf<HazeState?> { null }
 internal val LocalNotesLanguage = compositionLocalOf { AppLanguage.ZH_CN }
@@ -372,6 +374,11 @@ internal fun FloatingToolbar(
     }
 }
 
+// Include the whole foreground in Compose hit testing, even the gaps between controls.
+// Its children still handle their own gestures. Siblings behind it do not receive the down.
+internal fun Modifier.blockPointerPassthrough(): Modifier =
+    pointerInput(Unit) { awaitCancellation() }
+
 /**
  * Measure the pinned controls before laying out the list. Content padding is correct from frame
  * one, including at large font scales. The source never contains its own effects or an adjacent tab.
@@ -393,6 +400,7 @@ internal fun NotesPage(
                 val head = subcompose("header") {
                     Column(
                         modifier = Modifier.fillMaxWidth().notesArrival()
+                            .blockPointerPassthrough()
                             .drawWithCache {
                                 val fade = Brush.verticalGradient(
                                     0f to paper, .72f to paper.copy(alpha = .94f),

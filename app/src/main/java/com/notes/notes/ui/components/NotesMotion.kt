@@ -36,14 +36,12 @@ import kotlinx.coroutines.delay
 internal object NotesMotion {
     const val Press = 105
     const val Release = 155
-    const val Select = 185
     const val Enter = 260
     const val Offset = 65
     const val ShowAfter = 300L
     const val KeepFor = 400L
     const val RingPeriod = 1400
     val Out = CubicBezierEasing(.16f, 1f, .30f, 1f)
-    val Move = CubicBezierEasing(.20f, 0f, 0f, 1f)
 }
 
 internal val LocalMotionEnabled = compositionLocalOf { true }
