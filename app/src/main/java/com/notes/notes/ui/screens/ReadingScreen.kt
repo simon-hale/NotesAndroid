@@ -1,5 +1,6 @@
 package com.notes.notes.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,12 +9,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Visibility
@@ -26,6 +27,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.notes.notes.core.AppTab
 import com.notes.notes.core.HtmlPreviewStyle
@@ -36,12 +39,19 @@ import com.notes.notes.ui.NotesAppViewModel
 import com.notes.notes.ui.components.ActionChip
 import com.notes.notes.ui.components.HtmlPreviewView
 import com.notes.notes.ui.components.LoginReminderCard
+import com.notes.notes.ui.components.NotesPage
 import com.notes.notes.ui.components.PdfPreviewView
 import com.notes.notes.ui.components.ScreenHeader
+import com.notes.notes.ui.components.notesLabel
+import com.notes.notes.ui.components.rememberBusyIndicator
 import com.notes.notes.ui.theme.LocalNotesExtraColors
 
 @Composable
-fun ReadingScreen(uiState: NotesUiState, viewModel: NotesAppViewModel) {
+fun ReadingScreen(
+    uiState: NotesUiState,
+    viewModel: NotesAppViewModel,
+    contentBottomPadding: Dp,
+) {
     val strings = stringsFor(uiState.settings.language)
     val displayedName = uiState.reading.displayedFile?.name
     val selectedName = uiState.reading.selectedFile?.name
@@ -63,128 +73,122 @@ fun ReadingScreen(uiState: NotesUiState, viewModel: NotesAppViewModel) {
         else -> Color.Transparent
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp)
-            .padding(top = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        ScreenHeader(
-            title = strings.nav.read,
-            subtitle = readingTitle,
-            scrollableSubtitle = true,
-            trailing = {
-                ActionChip(icon = Icons.Outlined.Download, onClick = viewModel::downloadSelectedReadingFile)
-                ActionChip(icon = Icons.Outlined.Refresh, onClick = { viewModel.refreshReadingPreview(isDarkTheme) })
+    NotesPage(
+        active = uiState.currentTab == AppTab.READING,
+        maxContentWidth = 1280.dp,
+        header = {
+            ScreenHeader(
+                title = strings.nav.read,
+                subtitle = readingTitle,
+                scrollableSubtitle = true,
+            ) {
+                ActionChip(Icons.Outlined.Download, viewModel::downloadSelectedReadingFile, strings.common.download)
+                ActionChip(Icons.Outlined.Refresh, { viewModel.refreshReadingPreview(isDarkTheme) }, strings.common.refresh)
+                val visible = uiState.reading.isBottomBarVisible
                 ActionChip(
-                    icon = if (uiState.reading.isBottomBarVisible) {
-                        Icons.Outlined.VisibilityOff
-                    } else {
-                        Icons.Outlined.Visibility
-                    },
+                    icon = if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                     onClick = viewModel::toggleReadingBottomBar,
+                    contentDescription = if (visible) notesLabel("隐藏底栏", "Hide navigation")
+                    else notesLabel("显示底栏", "Show navigation"),
                 )
-                ActionChip(icon = Icons.Outlined.Home, onClick = { viewModel.setCurrentTab(AppTab.DISK) })
-            },
-        )
-
-        if (!uiState.session.isLoggedIn) {
-            LoginReminderCard(
-                message = strings.auth.loginFirst,
-                actionLabel = strings.common.login,
-                onAction = { viewModel.setCurrentTab(AppTab.ACCOUNT) },
-            )
-            return
-        }
-
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            shape = RoundedCornerShape(24.dp),
-            color = if (hasLoadedPreview) extraColors.panelTop else Color.Transparent,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            border = BorderStroke(1.dp, extraColors.borderStrong),
-            shadowElevation = 0.dp,
+                ActionChip(Icons.Outlined.Home, { viewModel.setCurrentTab(AppTab.DISK) }, strings.nav.disk)
+            }
+        },
+    ) { topInset ->
+        // The viewer retains its own scroll/zoom state. Do not cover a page's first or last line.
+        Column(
+            Modifier.fillMaxSize().padding(top = topInset, bottom = contentBottomPadding),
         ) {
+            if (!uiState.session.isLoggedIn) {
+                LoginReminderCard(
+                    message = strings.auth.loginFirst,
+                    actionLabel = strings.common.login,
+                    onAction = { viewModel.setCurrentTab(AppTab.ACCOUNT) },
+                )
+                return@Column
+            }
+
             Surface(
                 modifier = Modifier
-                    .fillMaxSize(),
-                shape = RoundedCornerShape(22.dp),
-                color = previewSurfaceColor,
+                    .fillMaxWidth()
+                    .weight(1f),
+                shape = RoundedCornerShape(24.dp),
+                color = if (hasLoadedPreview) extraColors.panelTop else Color.Transparent,
                 contentColor = MaterialTheme.colorScheme.onSurface,
+                border = BorderStroke(1.dp, extraColors.borderStrong),
+                shadowElevation = 0.dp,
             ) {
-                Box(
-                    modifier =
-                        Modifier.fillMaxSize()
+                Surface(
+                    modifier = Modifier
+                        .fillMaxSize(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = if (uiState.reading.isRefreshing) extraColors.panelTop else previewSurfaceColor,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                 ) {
-                    if (uiState.reading.isRefreshing) {
-                        PreviewStatus(
-                            title =
-                                strings.reading.loadingPreview,
-                            body =
-                                strings.reading.refreshHint,
-                            loading = true,
-                            isDarkTheme =
-                                isDarkTheme,
-                        )
-                    } else {
-                        when (
-                            val content =
-                                uiState.reading.content
-                        ) {
-                            PreviewContent.Empty -> {
-                                PreviewStatus(
-                                    title =
-                                        readingTitle
-                                            ?: strings.reading.emptyState,
-                                    body =
-                                        if (selectedName == null) {
-                                            strings.reading
-                                                .selectFileFirst
-                                        } else {
-                                            strings.reading
-                                                .refreshToLoad
-                                        },
-                                    isDarkTheme =
-                                        isDarkTheme,
-                                )
-                            }
+                    Box(
+                        modifier =
+                            Modifier.fillMaxSize()
+                    ) {
+                        if (uiState.reading.isRefreshing) {
+                            PreviewStatus(
+                                title =
+                                    strings.reading.loadingPreview,
+                                body =
+                                    strings.reading.refreshHint,
+                                loading = true,
+                            )
+                        } else {
+                            when (
+                                val content =
+                                    uiState.reading.content
+                            ) {
+                                PreviewContent.Empty -> {
+                                    PreviewStatus(
+                                        title =
+                                            readingTitle
+                                                ?: strings.reading.emptyState,
+                                        body =
+                                            if (selectedName == null) {
+                                                strings.reading
+                                                    .selectFileFirst
+                                            } else {
+                                                strings.reading
+                                                    .refreshToLoad
+                                            },
+                                    )
+                                }
 
-                            is PreviewContent.Error -> {
-                                PreviewStatus(
-                                    title =
-                                        content.title,
-                                    body =
-                                        content.message,
-                                    isDarkTheme =
-                                        isDarkTheme,
-                                )
-                            }
+                                is PreviewContent.Error -> {
+                                    PreviewStatus(
+                                        title =
+                                            content.title,
+                                        body =
+                                            content.message,
+                                    )
+                                }
 
-                            is PreviewContent.Html -> {
-                                HtmlPreviewView(
-                                    html =
-                                        content.html,
-                                    active =
-                                        uiState.currentTab ==
-                                                AppTab.READING,
-                                    modifier =
-                                        Modifier.fillMaxSize(),
-                                )
-                            }
+                                is PreviewContent.Html -> {
+                                    HtmlPreviewView(
+                                        html =
+                                            content.html,
+                                        active =
+                                            uiState.currentTab ==
+                                                    AppTab.READING,
+                                        modifier =
+                                            Modifier.fillMaxSize(),
+                                    )
+                                }
 
-                            is PreviewContent.Pdf -> {
-                                PdfPreviewView(
-                                    filePath =
-                                        content.filePath,
-                                    pageCount =
-                                        content.pageCount,
-                                    modifier =
-                                        Modifier.fillMaxSize(),
-                                )
+                                is PreviewContent.Pdf -> {
+                                    PdfPreviewView(
+                                        filePath =
+                                            content.filePath,
+                                        pageCount =
+                                            content.pageCount,
+                                        modifier =
+                                            Modifier.fillMaxSize(),
+                                    )
+                                }
                             }
                         }
                     }
@@ -199,14 +203,15 @@ private fun PreviewStatus(
     title: String,
     body: String,
     loading: Boolean = false,
-    isDarkTheme: Boolean = false,
 ) {
-    val titleColor = if (isDarkTheme) Color(0xFFF4F8FC) else Color(0xFF17212B)
-    val bodyColor = if (isDarkTheme) Color(0xFFC1CDD8) else Color(0xFF6C7A89)
+    if (loading && !rememberBusyIndicator(true)) return
+    val titleColor = MaterialTheme.colorScheme.onSurface
+    val bodyColor = LocalNotesExtraColors.current.textMuted
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(28.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -230,12 +235,14 @@ private fun PreviewStatus(
         }
         Text(
             text = title,
+            textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 14.dp),
             style = MaterialTheme.typography.titleMedium,
             color = titleColor,
         )
         Text(
             text = body,
+            textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 6.dp),
             style = MaterialTheme.typography.bodySmall,
             color = bodyColor,

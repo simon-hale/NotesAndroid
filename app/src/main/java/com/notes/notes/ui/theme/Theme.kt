@@ -9,6 +9,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import com.notes.notes.core.ThemeSettings
+import com.notes.notes.ui.components.NotesInteractionPreferences
 
 @Composable
 fun NotesTheme(
@@ -33,7 +34,7 @@ fun NotesTheme(
         MaterialTheme(
             colorScheme = bundle.material,
             typography = Typography,
-            content = content,
+            content = { NotesInteractionPreferences(content) },
         )
     }
 }

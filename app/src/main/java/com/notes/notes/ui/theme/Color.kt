@@ -62,9 +62,9 @@ private val LightScheme = SchemeColors(
     surface = Color.White,
     onSurface = Color(0xFF17212B),
     surfaceVariant = Color(0xFFF7F9FB),
-    onSurfaceVariant = Color(0xFF6D7F92),
+    onSurfaceVariant = Color(0xFF596D81),
     outline = Color(0xFFD8E1E8),
-    error = Color(0xFFE15A63),
+    error = Color(0xFFB53B48),
     onError = Color.White,
 )
 
@@ -112,7 +112,7 @@ fun buildNotesThemeBundle(
             backgroundTop = LightScheme.background,
             panelTop = LightScheme.surface,
             borderStrong = Color(0xFFDDE4EC),
-            textMuted = Color(0xFF72869A),
+            textMuted = Color(0xFF596D81),
             success = Color(0xFF36B37E),
             danger = LightScheme.error,
             warning = Color(0xFFF0A63A),
@@ -172,7 +172,7 @@ private fun ColorScheme.withScaffolding(scheme: SchemeColors): ColorScheme = cop
 /**
  * Maps an accent colour onto the Material 3 brand roles so that every palette tint — filled
  * buttons, highlighted pills and banners — follows the selected theme instead of staying blue.
- * The default blue palette therefore keeps reproducing the original scheme exactly.
+ *
  */
 private fun brandColors(accent: Color, isDark: Boolean): BrandColors {
     val containerTarget = if (isDark) Color.Black else Color.White
@@ -205,15 +205,15 @@ private fun Color.blend(target: Color, fraction: Float): Color {
 
 private fun paletteSeed(palette: ThemePalette): PaletteSeed = when (palette) {
     ThemePalette.BLUE -> PaletteSeed(
-        accentLight = Color(0xFF3390EC),
+        accentLight = Color(0xFF176DBC),
         accentDark = Color(0xFF65B3FF),
     )
     ThemePalette.SAGE -> PaletteSeed(
-        accentLight = Color(0xFF739160),
+        accentLight = Color(0xFF526E40),
         accentDark = Color(0xFFA7C695),
     )
     ThemePalette.ALMOND -> PaletteSeed(
-        accentLight = Color(0xFFB28B49),
+        accentLight = Color(0xFF856229),
         accentDark = Color(0xFFE3C88F),
     )
 }

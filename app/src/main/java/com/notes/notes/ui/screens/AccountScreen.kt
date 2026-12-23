@@ -1,16 +1,27 @@
 package com.notes.notes.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AccountCircle
@@ -24,8 +35,8 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -39,13 +50,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import com.notes.notes.core.AppLanguage
 import com.notes.notes.core.NotesUiState
 import com.notes.notes.core.SettingsSubPage
@@ -55,18 +64,21 @@ import com.notes.notes.core.label
 import com.notes.notes.core.stringsFor
 import com.notes.notes.ui.NotesAppViewModel
 import com.notes.notes.ui.components.ActionChip
+import com.notes.notes.ui.components.BusyLabel
 import com.notes.notes.ui.components.GlassPanel
 import com.notes.notes.ui.components.InfoPill
 import com.notes.notes.ui.components.NotesAlertDialog
+import com.notes.notes.ui.components.NotesPage
 import com.notes.notes.ui.components.ScreenHeader
-import com.notes.notes.ui.components.SecondaryActionButton
 import com.notes.notes.ui.components.SectionDivider
 import com.notes.notes.ui.components.SectionListCard
 import com.notes.notes.ui.components.SectionRow
 import com.notes.notes.ui.components.SelectionCheck
 import com.notes.notes.ui.components.SettingsCard
 import com.notes.notes.ui.components.UserInitialAvatar
+import com.notes.notes.ui.components.notesLabel
 import com.notes.notes.ui.theme.LocalNotesExtraColors
+import com.notes.notes.ui.theme.buildNotesThemeBundle
 
 @Composable
 fun AccountScreen(
@@ -113,377 +125,359 @@ fun AccountScreen(
      * Individual small option groups inside each SettingsCard stay eager,
      * which avoids nested lazy scrolling and keeps the original UI structure.
      */
-    LazyColumn(
-        state = listState,
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .imePadding()
-            .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(
-            top = 16.dp,
-            bottom = contentBottomPadding,
-        ),
-        verticalArrangement =
-            Arrangement.spacedBy(12.dp),
-    ) {
-        item(
-            key = "account-header",
-            contentType = "header",
-        ) {
+    NotesPage(
+        active = uiState.currentTab == com.notes.notes.core.AppTab.ACCOUNT,
+        modifier = Modifier.imePadding(),
+        maxContentWidth = 720.dp,
+        header = {
             ScreenHeader(
-                title =
-                    if (showingAccountDetails) {
-                        strings.account
-                            .currentAccount
-                    } else {
-                        strings.nav.account
-                    },
-                trailing = {
-                    if (showingAccountDetails) {
-                        ActionChip(
-                            icon =
-                                Icons.AutoMirrored
-                                    .Outlined
-                                    .ArrowBack,
-                            onClick =
-                                viewModel::
-                                closeSettingsSubPage,
-                        )
-                    } else {
-                        ActionChip(
-                            icon =
-                                themeModeIcon(
-                                    uiState.settings
-                                        .theme.mode
-                                ),
-                            onClick =
-                                viewModel::
-                                toggleThemeMode,
-                        )
-                    }
-                },
-            )
-        }
-
-        if (uiState.session.isLoggedIn) {
-            item(
-                key = "account-summary",
-                contentType = "account-summary",
+                title = if (showingAccountDetails) strings.account.currentAccount else strings.nav.account,
             ) {
-                AccountSummaryCard(
-                    uiState = uiState,
-                    onClick =
-                        if (showingAccountDetails) {
-                            viewModel::
-                            closeSettingsSubPage
-                        } else {
-                            viewModel::
-                            openSettingsAccountPage
-                        },
-                    showLogoutButton =
-                        showingAccountDetails,
-                    onLogout =
-                        if (showingAccountDetails) {
-                            viewModel::logout
-                        } else {
-                            null
-                        },
-                    onLogoutAll =
-                        if (showingAccountDetails) {
-                            {
-                                showLogoutAllConfirm =
-                                    true
-                            }
-                        } else {
-                            null
-                        },
-                )
+                if (showingAccountDetails) {
+                    ActionChip(
+                        icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = notesLabel("返回账户设置", "Back to account settings"),
+                        onClick = viewModel::closeSettingsSubPage,
+                    )
+                } else {
+                    ActionChip(
+                        icon = themeModeIcon(uiState.settings.theme.mode),
+                        contentDescription = strings.theme.mode,
+                        stateDescription = uiState.settings.theme.mode.label(strings),
+                        onClick = viewModel::toggleThemeMode,
+                    )
+                }
             }
-        } else {
-            item(
-                key = "account-auth-entry",
-                contentType = "auth-entry",
-            ) {
-                AuthEntryCard(
-                    uiState = uiState,
-                    viewModel = viewModel,
-                )
-            }
-        }
-
-        if (!showingAccountDetails) {
-            /*
-             * Language card.
-             *
-             * The card itself is lazy at page level; its small fixed number
-             * of rows remains eager.
-             */
-            item(
-                key = "account-language-settings",
-                contentType = "settings-card",
-            ) {
-                SettingsCard(
-                    title =
-                        strings.account
-                            .languagePanelTitle,
-                    icon =
-                        Icons.Outlined.Language,
+        },
+    ) { topInset ->
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = topInset, bottom = contentBottomPadding + 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (uiState.session.isLoggedIn) {
+                item(
+                    key = "account-summary",
+                    contentType = "account-summary",
                 ) {
-                    SectionListCard {
-                        AppLanguage.entries
-                            .forEachIndexed {
-                                    index,
-                                    language,
-                                ->
+                    AccountSummaryCard(
+                        uiState = uiState,
+                        onClick =
+                            if (showingAccountDetails) {
+                                viewModel::
+                                closeSettingsSubPage
+                            } else {
+                                viewModel::
+                                openSettingsAccountPage
+                            },
+                        showLogoutButton =
+                            showingAccountDetails,
+                        onLogout =
+                            if (showingAccountDetails) {
+                                viewModel::logout
+                            } else {
+                                null
+                            },
+                        onLogoutAll =
+                            if (showingAccountDetails) {
+                                {
+                                    showLogoutAllConfirm =
+                                        true
+                                }
+                            } else {
+                                null
+                            },
+                    )
+                }
+            } else {
+                item(
+                    key = "account-auth-entry",
+                    contentType = "auth-entry",
+                ) {
+                    AuthEntryCard(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                    )
+                }
+            }
 
-                                val selected =
-                                    uiState.settings
-                                        .language ==
-                                            language
+            if (!showingAccountDetails) {
+                /*
+                 * Language card.
+                 *
+                 * The card itself is lazy at page level; its small fixed number
+                 * of rows remains eager.
+                 */
+                item(
+                    key = "account-language-settings",
+                    contentType = "settings-card",
+                ) {
+                    SettingsCard(
+                        title =
+                            strings.account
+                                .languagePanelTitle,
+                        icon =
+                            Icons.Outlined.Language,
+                    ) {
+                        SectionListCard {
+                            AppLanguage.entries
+                                .forEachIndexed {
+                                        index,
+                                        language,
+                                    ->
 
-                                SectionRow(
-                                    title =
-                                        language.label(
-                                            strings
-                                        ),
-                                    selected =
-                                        selected,
-                                    onClick = {
-                                        viewModel
-                                            .setLanguage(
+                                    val selected =
+                                        uiState.settings
+                                            .language ==
                                                 language
-                                            )
-                                    },
-                                    trailing = {
-                                        SelectionCheck(
-                                            selected
-                                        )
-                                    },
-                                )
 
-                                if (
-                                    index <
-                                    AppLanguage.entries
-                                        .lastIndex
-                                ) {
-                                    SectionDivider()
-                                }
-                            }
-                    }
-                }
-            }
-
-            /*
-             * Theme card.
-             */
-            item(
-                key = "account-theme-settings",
-                contentType = "settings-card",
-            ) {
-                SettingsCard(
-                    title =
-                        strings.theme.settingsTitle,
-                    icon =
-                        Icons.Outlined.Palette,
-                ) {
-                    Text(
-                        text =
-                            strings.theme.mode,
-                        style =
-                            MaterialTheme
-                                .typography
-                                .labelLarge,
-                        color =
-                            LocalNotesExtraColors
-                                .current
-                                .textMuted,
-                    )
-
-                    SectionListCard {
-                        ThemeMode.entries
-                            .forEachIndexed {
-                                    index,
-                                    mode,
-                                ->
-
-                                val selected =
-                                    uiState.settings
-                                        .theme.mode ==
-                                            mode
-
-                                SectionRow(
-                                    title =
-                                        mode.label(
-                                            strings
-                                        ),
-                                    selected =
-                                        selected,
-                                    onClick = {
-                                        viewModel
-                                            .setThemeMode(
-                                                mode
-                                            )
-                                    },
-                                    trailing = {
-                                        SelectionCheck(
-                                            selected
-                                        )
-                                    },
-                                )
-
-                                if (
-                                    index <
-                                    ThemeMode.entries
-                                        .lastIndex
-                                ) {
-                                    SectionDivider()
-                                }
-                            }
-                    }
-
-                    Text(
-                        text =
-                            strings.theme.palette,
-                        style =
-                            MaterialTheme
-                                .typography
-                                .labelLarge,
-                        color =
-                            LocalNotesExtraColors
-                                .current
-                                .textMuted,
-                    )
-
-                    SectionListCard {
-                        ThemePalette.entries
-                            .forEachIndexed {
-                                    index,
-                                    palette,
-                                ->
-
-                                val selected =
-                                    uiState.settings
-                                        .theme.palette ==
-                                            palette
-
-                                SectionRow(
-                                    title =
-                                        palette.label(
-                                            strings
-                                        ),
-                                    selected =
-                                        selected,
-                                    onClick = {
-                                        viewModel
-                                            .setThemePalette(
-                                                palette
-                                            )
-                                    },
-                                    trailing = {
-                                        SelectionCheck(
-                                            selected
-                                        )
-                                    },
-                                )
-
-                                if (
-                                    index <
-                                    ThemePalette.entries
-                                        .lastIndex
-                                ) {
-                                    SectionDivider()
-                                }
-                            }
-                    }
-                }
-            }
-        }
-
-        if (showingAccountDetails) {
-            item(
-                key = "account-change-password",
-                contentType = "form-card",
-            ) {
-                ChangePasswordCard(
-                    uiState = uiState,
-                    viewModel = viewModel,
-                )
-            }
-
-            item(
-                key = "account-delete-account",
-                contentType = "form-card",
-            ) {
-                SettingsCard(
-                    title =
-                        strings.account
-                            .deleteAccount,
-                    description =
-                        strings.deleteAccount
-                            .warning,
-                    icon =
-                        Icons.Outlined.Delete,
-                ) {
-                    OutlinedTextField(
-                        value =
-                            deleteCurPassword,
-                        onValueChange = {
-                            deleteCurPassword =
-                                it
-                        },
-                        modifier =
-                            Modifier.fillMaxWidth(),
-                        label = {
-                            Text(
-                                strings.deleteAccount
-                                    .curPassword
-                            )
-                        },
-                        visualTransformation =
-                            PasswordVisualTransformation(),
-                        singleLine = true,
-                    )
-
-                    Button(
-                        onClick = {
-                            showDeleteConfirm =
-                                true
-                        },
-                        enabled =
-                            !uiState.accountBusy,
-                        modifier =
-                            Modifier.fillMaxWidth(),
-                        shape =
-                            androidx.compose
-                                .foundation
-                                .shape
-                                .RoundedCornerShape(
-                                    999.dp
-                                ),
-                        colors =
-                            androidx.compose
-                                .material3
-                                .ButtonDefaults
-                                .buttonColors(
-                                    containerColor =
-                                        MaterialTheme
-                                            .colorScheme
-                                            .error
-                                            .copy(
-                                                alpha =
-                                                    0.14f
+                                    SectionRow(
+                                        title =
+                                            language.label(
+                                                strings
                                             ),
-                                    contentColor =
-                                        MaterialTheme
-                                            .colorScheme
-                                            .error,
-                                ),
+                                        selected =
+                                            selected,
+                                        onClick = {
+                                            viewModel
+                                                .setLanguage(
+                                                    language
+                                                )
+                                        },
+                                        trailing = {
+                                            SelectionCheck(
+                                                selected
+                                            )
+                                        },
+                                    )
+
+                                    if (
+                                        index <
+                                        AppLanguage.entries
+                                            .lastIndex
+                                    ) {
+                                        SectionDivider()
+                                    }
+                                }
+                        }
+                    }
+                }
+
+                /*
+                 * Theme card.
+                 */
+                item(
+                    key = "account-theme-settings",
+                    contentType = "settings-card",
+                ) {
+                    SettingsCard(
+                        title =
+                            strings.theme.settingsTitle,
+                        icon =
+                            Icons.Outlined.Palette,
                     ) {
                         Text(
-                            strings.deleteAccount
-                                .confirmFirst
+                            text =
+                                strings.theme.mode,
+                            style =
+                                MaterialTheme
+                                    .typography
+                                    .labelLarge,
+                            color =
+                                LocalNotesExtraColors
+                                    .current
+                                    .textMuted,
                         )
+
+                        SectionListCard {
+                            ThemeMode.entries
+                                .forEachIndexed {
+                                        index,
+                                        mode,
+                                    ->
+
+                                    val selected =
+                                        uiState.settings
+                                            .theme.mode ==
+                                                mode
+
+                                    SectionRow(
+                                        title =
+                                            mode.label(
+                                                strings
+                                            ),
+                                        selected =
+                                            selected,
+                                        onClick = {
+                                            viewModel
+                                                .setThemeMode(
+                                                    mode
+                                                )
+                                        },
+                                        trailing = {
+                                            SelectionCheck(
+                                                selected
+                                            )
+                                        },
+                                    )
+
+                                    if (
+                                        index <
+                                        ThemeMode.entries
+                                            .lastIndex
+                                    ) {
+                                        SectionDivider()
+                                    }
+                                }
+                        }
+
+                        Text(
+                            text =
+                                strings.theme.palette,
+                            style =
+                                MaterialTheme
+                                    .typography
+                                    .labelLarge,
+                            color =
+                                LocalNotesExtraColors
+                                    .current
+                                    .textMuted,
+                        )
+
+                        SectionListCard {
+                            ThemePalette.entries
+                                .forEachIndexed {
+                                        index,
+                                        palette,
+                                    ->
+
+                                    val selected =
+                                        uiState.settings
+                                            .theme.palette ==
+                                                palette
+
+                                    SectionRow(
+                                        title =
+                                            palette.label(
+                                                strings
+                                            ),
+                                        selected =
+                                            selected,
+                                        onClick = {
+                                            viewModel
+                                                .setThemePalette(
+                                                    palette
+                                                )
+                                        },
+                                        trailing = {
+                                            val swatch = buildNotesThemeBundle(
+                                                uiState.settings.theme.copy(palette = palette),
+                                                isSystemInDarkTheme(),
+                                            ).material.primary
+                                            Box(Modifier.padding(horizontal = 8.dp).size(16.dp).background(swatch, CircleShape))
+                                            SelectionCheck(selected)
+                                        },
+                                    )
+
+                                    if (
+                                        index <
+                                        ThemePalette.entries
+                                            .lastIndex
+                                    ) {
+                                        SectionDivider()
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+
+            if (showingAccountDetails) {
+                item(
+                    key = "account-change-password",
+                    contentType = "form-card",
+                ) {
+                    ChangePasswordCard(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                    )
+                }
+
+                item(
+                    key = "account-delete-account",
+                    contentType = "form-card",
+                ) {
+                    SettingsCard(
+                        title =
+                            strings.account
+                                .deleteAccount,
+                        description =
+                            strings.deleteAccount
+                                .warning,
+                        icon =
+                            Icons.Outlined.Delete,
+                    ) {
+                        OutlinedTextField(
+                            value =
+                                deleteCurPassword,
+                            onValueChange = {
+                                deleteCurPassword =
+                                    it
+                            },
+                            modifier =
+                                Modifier.fillMaxWidth(),
+                            label = {
+                                Text(
+                                    strings.deleteAccount
+                                        .curPassword
+                                )
+                            },
+                            visualTransformation =
+                                PasswordVisualTransformation(),
+                            singleLine = true,
+                        )
+
+                        Button(
+                            onClick = {
+                                showDeleteConfirm =
+                                    true
+                            },
+                            enabled =
+                                !uiState.accountBusy,
+                            modifier =
+                                Modifier.fillMaxWidth(),
+                            shape =
+                                androidx.compose
+                                    .foundation
+                                    .shape
+                                    .RoundedCornerShape(
+                                        999.dp
+                                    ),
+                            colors =
+                                androidx.compose
+                                    .material3
+                                    .ButtonDefaults
+                                    .buttonColors(
+                                        containerColor =
+                                            MaterialTheme
+                                                .colorScheme
+                                                .error
+                                                .copy(
+                                                    alpha =
+                                                        0.14f
+                                                ),
+                                        contentColor =
+                                            MaterialTheme
+                                                .colorScheme
+                                                .error,
+                                    ),
+                        ) {
+                            Text(
+                                strings.deleteAccount
+                                    .confirmFirst
+                            )
+                        }
                     }
                 }
             }
@@ -646,6 +640,9 @@ private fun AccountSummaryCard(
                 ) {
                     Text(
                         text = uiState.session.username,
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        maxLines = 1,
+                        softWrap = false,
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -658,31 +655,49 @@ private fun AccountSummaryCard(
                 }
 
                 if (showLogoutButton && onLogout != null) {
-                    SecondaryActionButton(
-                        label = strings.account.logoutButton,
+                    TextButton(
                         onClick = onLogout,
-                    )
+                        modifier = Modifier.widthIn(max = 120.dp),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.textButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = .09f),
+                            contentColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 13.dp, vertical = 6.dp),
+                    ) {
+                        Text(strings.account.logoutButton, style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
 
             if (showLogoutButton && onLogoutAll != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = strings.account.logoutAllPrompt,
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-
-                    TextButton(
-                        onClick = onLogoutAll,
-                        enabled = !uiState.accountBusy,
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val room = maxWidth / LocalDensity.current.fontScale
+                    val chinese = uiState.settings.language == AppLanguage.ZH_CN
+                    val prompt = when {
+                        room >= (if (chinese) 238.dp else 332.dp) -> strings.account.logoutAllPrompt
+                        room >= (if (chinese) 165.dp else 230.dp) -> notesLabel("其他设备", "Other devices")
+                        else -> null
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(strings.account.logoutAllAction)
+                        if (prompt != null) {
+                            Text(
+                                text = prompt, modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(
+                            onClick = onLogoutAll,
+                            enabled = !uiState.accountBusy,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                        ) {
+                            Text(strings.account.logoutAllAction, style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }
@@ -747,7 +762,8 @@ private fun AuthEntryCard(uiState: NotesUiState, viewModel: NotesAppViewModel) {
                     IconButton(onClick = { passwordVisible = !passwordVisible }) {
                         Icon(
                             if (passwordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                            null,
+                            if (passwordVisible) notesLabel("隐藏密码", "Hide password")
+                            else notesLabel("显示密码", "Show password"),
                         )
                     }
                 },
@@ -756,8 +772,13 @@ private fun AuthEntryCard(uiState: NotesUiState, viewModel: NotesAppViewModel) {
             )
 
             if (loginMode) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = rememberMe, onCheckedChange = { rememberMe = it })
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .toggleable(rememberMe, role = Role.Checkbox, onValueChange = { rememberMe = it }),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Checkbox(checked = rememberMe, onCheckedChange = null)
                     Text(strings.auth.autoLogin, style = MaterialTheme.typography.bodySmall)
                 }
                 Button(
@@ -766,11 +787,7 @@ private fun AuthEntryCard(uiState: NotesUiState, viewModel: NotesAppViewModel) {
                     modifier = Modifier.fillMaxWidth(),
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
                 ) {
-                    if (uiState.accountBusy) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    } else {
-                        Text(strings.auth.loginButton)
-                    }
+                    BusyLabel(strings.auth.loginButton, uiState.accountBusy)
                 }
             } else {
                 OutlinedTextField(
@@ -788,11 +805,7 @@ private fun AuthEntryCard(uiState: NotesUiState, viewModel: NotesAppViewModel) {
                     modifier = Modifier.fillMaxWidth(),
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
                 ) {
-                    if (uiState.accountBusy) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    } else {
-                        Text(strings.auth.registerButton)
-                    }
+                    BusyLabel(strings.auth.registerButton, uiState.accountBusy)
                 }
             }
         }
@@ -841,11 +854,7 @@ private fun ChangePasswordCard(uiState: NotesUiState, viewModel: NotesAppViewMod
             modifier = Modifier.fillMaxWidth(),
             shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
         ) {
-            if (uiState.accountBusy) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-            } else {
-                Text(strings.changePassword.submit)
-            }
+            BusyLabel(strings.changePassword.submit, uiState.accountBusy)
         }
     }
 }

@@ -1,57 +1,30 @@
 package com.notes.notes.ui.components
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.notes.notes.core.AppStrings
 import com.notes.notes.core.AppTab
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
+import com.notes.notes.ui.theme.LocalNotesExtraColors
 import dev.chrisbanes.haze.rememberHazeState
-
-private const val SCREEN_SOURCE_Z_INDEX = 0f
 
 @Immutable
 data class BottomBarLayoutMetrics(
-    /*
-     * Enlarged from the previous compact version.
-     *
-     * 3 × 60dp tab slots + 2 × 7dp rail padding = 194dp resting width.
-     * Resting height = 74dp.
-     */
     val itemTouchSize: Dp = 60.dp,
-    val lensVisualSize: Dp = 60.dp,
-    val railPadding: Dp = 7.dp,
-
-    val pressedRailExtraWidth: Dp = 30.dp,
-
+    val lensVisualSize: Dp = 56.dp,
+    val railPadding: Dp = 5.dp,
     val screenBottomGap: Dp = 8.dp,
     val contentSeparationGap: Dp = 10.dp,
 ) {
-    val railHeight: Dp
-        get() = itemTouchSize + railPadding + railPadding
-
-    fun railWidth(itemCount: Int): Dp =
-        itemTouchSize * itemCount.toFloat() +
-                railPadding +
-                railPadding
-
-    fun reservedContentSpace(
-        contentHeight: Dp = railHeight,
-    ): Dp =
-        contentHeight +
-                screenBottomGap +
-                contentSeparationGap
+    val railHeight: Dp get() = itemTouchSize + railPadding * 2
+    fun railWidth(itemCount: Int): Dp = itemTouchSize * itemCount + railPadding * 2
+    fun reservedContentSpace(): Dp = railHeight + screenBottomGap + contentSeparationGap
 }
 
 internal val DefaultBottomBarMetrics = BottomBarLayoutMetrics()
@@ -66,89 +39,39 @@ fun BottomBarLayout(
     metrics: BottomBarLayoutMetrics = DefaultBottomBarMetrics,
     content: @Composable (Dp) -> Unit,
 ) {
-    val contentBottomPadding =
-        if (visible) {
-            metrics.reservedContentSpace()
-        } else {
-            0.dp
-        }
-
-    /*
-     * One shared HazeState is intentional.
-     *
-     * z = 0 -> real screen content.
-     * z = 1 -> rendered bottom rail + tab icons.
-     *
-     * The moving lens is not itself a source, so when it consumes
-     * HazeInput.Sources(state) it sees the already-composited scene:
-     *
-     * screen -> glass rail -> icons -> liquid lens.
-     */
-    val hazeState = rememberHazeState()
-
-    Box(
-        modifier = modifier.fillMaxSize(),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .let { base ->
-                    if (visible) {
-                        base.hazeSource(
-                            state = hazeState,
-                            zIndex = SCREEN_SOURCE_Z_INDEX,
-                            key = "notes-screen-content",
-                        )
-                    } else {
-                        base
-                    }
-                },
+    val source = rememberHazeState()
+    val density = LocalDensity.current
+    val bottom = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
+    val keyboard = WindowInsets.ime.getBottom(density) > 0
+    val bottomInset = if (keyboard) 0.dp else bottom.asPaddingValues().calculateBottomPadding()
+    val show = visible && !keyboard
+    val paper = LocalNotesExtraColors.current.backgroundTop
+    CompositionLocalProvider(LocalGlassSource provides source) {
+        BoxWithConstraints(
+            modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
         ) {
-            content(contentBottomPadding)
+            val small = maxHeight < 460.dp || maxWidth < 330.dp
+            val actual = if (small) metrics.copy(
+                itemTouchSize = 50.dp, lensVisualSize = 48.dp, railPadding = 4.dp,
+                screenBottomGap = 4.dp, contentSeparationGap = 6.dp,
+            ) else metrics
+            val reserve = if (show) actual.reservedContentSpace() else 0.dp
+            content(reserve + bottomInset)
+            if (show) {
+                if (currentTab != AppTab.READING) {
+                    Box(
+                        Modifier.align(Alignment.BottomCenter)
+                            .fillMaxWidth().height(reserve + bottomInset)
+                            .background(Brush.verticalGradient(listOf(
+                                paper.copy(alpha = 0f), paper.copy(alpha = .38f), paper.copy(alpha = .91f),
+                            ))),
+                    )
+                }
+                LiquidGlassBottomBar(
+                    currentTab, onSelectTab, strings, actual,
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset + actual.screenBottomGap).notesArrival(bottom = true),
+                )
+            }
         }
-
-        if (visible) {
-            BottomBarHost(
-                currentTab = currentTab,
-                onSelectTab = onSelectTab,
-                strings = strings,
-                hazeState = hazeState,
-                metrics = metrics,
-                modifier = Modifier.align(
-                    Alignment.BottomCenter
-                ),
-            )
-        }
-    }
-}
-
-@Composable
-private fun BottomBarHost(
-    currentTab: AppTab,
-    onSelectTab: (AppTab) -> Unit,
-    strings: AppStrings,
-    hazeState: HazeState,
-    metrics: BottomBarLayoutMetrics,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .windowInsetsPadding(
-                WindowInsets.navigationBars
-            )
-            .padding(
-                top = metrics.contentSeparationGap,
-                bottom = metrics.screenBottomGap,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        LiquidGlassBottomBar(
-            currentTab = currentTab,
-            onSelectTab = onSelectTab,
-            strings = strings,
-            hazeState = hazeState,
-            metrics = metrics,
-        )
     }
 }

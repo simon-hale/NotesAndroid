@@ -1,23 +1,42 @@
 package com.notes.notes.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.notes.notes.ui.theme.LocalNotesExtraColors
+import kotlinx.coroutines.launch
 
 @Composable
 fun NotesAlertDialog(
@@ -34,7 +53,9 @@ fun NotesAlertDialog(
         confirmButton = confirmButton,
         dismissButton = dismissButton,
         title = title,
-        text = text,
+        text = text?.let { body ->
+            @Composable { Column(Modifier.verticalScroll(rememberScrollState())) { body() } }
+        },
         shape = RoundedCornerShape(28.dp),
         containerColor = extraColors.modalSurface,
         iconContentColor = MaterialTheme.colorScheme.primary,
@@ -48,33 +69,69 @@ fun NotesAlertDialog(
 @Composable
 fun NotesModalBottomSheet(
     onDismissRequest: () -> Unit,
+    scrollKey: Any? = Unit,
+    footer: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val extraColors = LocalNotesExtraColors.current
-
+    // The measured child sets the open height. A second half-height anchor would crop medium lists.
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    val shape = RoundedCornerShape(30.dp)
+    val closeLabel = notesLabel("关闭", "Dismiss")
+    val scroll = key(scrollKey) { rememberScrollState() }
+    fun hide() {
+        scope.launch {
+            state.hide()
+            if (!state.isVisible) onDismissRequest()
+        }
+    }
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
-        containerColor = extraColors.modalSurface,
+        sheetState = state,
+        sheetMaxWidth = 640.dp,
+        containerColor = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
         scrimColor = extraColors.modalScrim,
-        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
+        shape = shape,
         tonalElevation = 0.dp,
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp, bottom = 8.dp),
-                contentAlignment = Alignment.Center,
+        dragHandle = null,
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
+    ) {
+        // The material belongs inside the sheet's draggable layer. A modifier on its window
+        // would remain stationary during drag and sample the wrong region of the underlying list.
+        BoxWithConstraints(
+            Modifier.fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                .padding(start = 8.dp, end = 8.dp, bottom = 6.dp),
+        ) {
+            // Material has already applied imePadding. Resolve the cap in the remaining safe area.
+            val ratio = if (maxHeight < 450.dp) .82f else .72f
+            val cap = minOf(620.dp, maxHeight * ratio)
+            val pinActions = cap >= 320.dp
+            Column(
+                Modifier.fillMaxWidth()
+                    .heightIn(max = cap)
+                    .notesGlass(GlassRole.Sheet, shape),
             ) {
                 Box(
-                    modifier = Modifier
-                        .width(38.dp)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(extraColors.borderStrong.copy(alpha = 0.95f)),
-                )
+                    modifier = Modifier.fillMaxWidth().height(40.dp)
+                        .clickable(onClickLabel = closeLabel, role = Role.Button) { hide() }
+                        .semantics { dismiss(closeLabel) { hide(); true } },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier.width(38.dp).height(5.dp).clip(RoundedCornerShape(50))
+                            .background(extraColors.textMuted.copy(alpha = .55f)),
+                    )
+                }
+                // fill=false lets short content wrap. Only the body scrolls below the fixed handle.
+                Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(scroll)) {
+                    content()
+                    if (!pinActions) footer?.invoke()
+                }
+                if (pinActions) footer?.invoke()
             }
-        },
-        content = content,
-    )
+        }
+    }
 }

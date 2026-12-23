@@ -29,8 +29,8 @@ android {
         applicationId = "com.notes.notes"
         minSdk = 35
         targetSdk = 36
-        versionCode = 24
-        versionName = "1.5.3"
+        versionCode = 25
+        versionName = "1.6.0"
 
         buildConfigField(
             "String",

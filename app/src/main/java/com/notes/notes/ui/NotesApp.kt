@@ -8,18 +8,19 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.notes.notes.core.AppTab
@@ -28,6 +29,8 @@ import com.notes.notes.core.SettingsSubPage
 import com.notes.notes.core.stringsFor
 import com.notes.notes.ui.components.BottomBarLayout
 import com.notes.notes.ui.components.LoadingOverlay
+import com.notes.notes.ui.components.LocalNotesLanguage
+import com.notes.notes.ui.components.NotesEntrance
 import com.notes.notes.ui.components.NotesSnackbarHost
 import com.notes.notes.ui.components.notesSnackbarVisuals
 import com.notes.notes.ui.screens.AccountScreen
@@ -56,10 +59,11 @@ private fun AppTab.pageIndex(): Int =
 fun NotesApp(viewModel: NotesAppViewModel = viewModel()) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     NotesTheme(settings = uiState.settings.theme) {
-        NotesAppContent(
-            viewModel = viewModel,
-            uiState = uiState,
-        )
+        CompositionLocalProvider(LocalNotesLanguage provides uiState.settings.language) {
+            NotesEntrance(ready = !uiState.bootstrapping) {
+                NotesAppContent(viewModel = viewModel, uiState = uiState)
+            }
+        }
     }
 }
 
@@ -106,8 +110,8 @@ private fun NotesAppContent(
     val isBottomBarVisible = uiState.currentTab != AppTab.READING || uiState.reading.isBottomBarVisible
     val canNavigateBack =
         (uiState.currentTab == AppTab.ACCOUNT && uiState.settingsSubPage != SettingsSubPage.ROOT) ||
-            (uiState.currentTab == AppTab.DISK && uiState.disk.paths.size > 1) ||
-            uiState.tabBackStack.isNotEmpty()
+                (uiState.currentTab == AppTab.DISK && uiState.disk.paths.size > 1) ||
+                uiState.tabBackStack.isNotEmpty()
 
     LaunchedEffect(viewModel) {
         var snackbarJob: Job? = null
@@ -137,7 +141,7 @@ private fun NotesAppContent(
             modifier = Modifier.fillMaxSize(),
         ) {
             BottomBarLayout(
-                visible = isBottomBarVisible,
+                visible = isBottomBarVisible && !uiState.bootstrapping,
                 currentTab = uiState.currentTab,
                 onSelectTab = viewModel::setCurrentTab,
                 strings = strings,
@@ -194,6 +198,7 @@ private fun NotesAppContent(
                                     ReadingScreen(
                                         uiState = uiState,
                                         viewModel = viewModel,
+                                        contentBottomPadding = contentBottomPadding,
                                     )
                                 }
 
@@ -209,6 +214,12 @@ private fun NotesAppContent(
                         }
                     }
 
+                    if (uiState.bootstrapping) {
+                        LoadingOverlay(
+                            title = strings.common.loading,
+                            subtitle = strings.nav.title,
+                        )
+                    }
                     NotesSnackbarHost(
                         hostState = snackbarHostState,
                         modifier = Modifier
@@ -222,12 +233,7 @@ private fun NotesAppContent(
                 }
             }
 
-            if (uiState.bootstrapping) {
-                LoadingOverlay(
-                    title = strings.common.loading,
-                    subtitle = strings.nav.title,
-                )
-            }
+
         }
     }
 }

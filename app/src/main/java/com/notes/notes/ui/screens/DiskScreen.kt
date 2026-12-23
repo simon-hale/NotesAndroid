@@ -2,29 +2,38 @@
 
 package com.notes.notes.ui.screens
 
-import android.content.Intent
 import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.outlined.BrightnessAuto
@@ -35,20 +44,21 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SwapVert
-import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,31 +66,29 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawOutline
-import androidx.compose.foundation.layout.height
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.notes.notes.core.AppLanguage
 import com.notes.notes.core.AppStrings
 import com.notes.notes.core.AppTab
 import com.notes.notes.core.DirectoryEntry
+import com.notes.notes.core.DownloadDrawerIndicator
 import com.notes.notes.core.DownloadPhase
 import com.notes.notes.core.DownloadRingMode
 import com.notes.notes.core.DownloadRingState
@@ -93,31 +101,36 @@ import com.notes.notes.core.ThemeMode
 import com.notes.notes.core.UploadCandidate
 import com.notes.notes.core.UploadPhase
 import com.notes.notes.core.UploadTransferEntry
+import com.notes.notes.core.label
 import com.notes.notes.core.stringsFor
-import com.notes.notes.core.DownloadDrawerIndicator
 import com.notes.notes.ui.NotesAppViewModel
 import com.notes.notes.ui.components.ActionChip
 import com.notes.notes.ui.components.BreadcrumbBar
 import com.notes.notes.ui.components.ChipProgressRing
+import com.notes.notes.ui.components.DirectoryPlaceholder
+import com.notes.notes.ui.components.FloatingToolbar
 import com.notes.notes.ui.components.GlassPanel
+import com.notes.notes.ui.components.IconBubble
 import com.notes.notes.ui.components.InfoPill
 import com.notes.notes.ui.components.LoadingCard
 import com.notes.notes.ui.components.LoginReminderCard
 import com.notes.notes.ui.components.NotesAlertDialog
 import com.notes.notes.ui.components.NotesModalBottomSheet
-import com.notes.notes.ui.components.PrimaryActionButton
+import com.notes.notes.ui.components.NotesGroupRadius
+import com.notes.notes.ui.components.NotesGroupShape
+import com.notes.notes.ui.components.NotesPage
 import com.notes.notes.ui.components.RowActionButton
 import com.notes.notes.ui.components.ScreenHeader
-import com.notes.notes.ui.components.SecondaryActionButton
 import com.notes.notes.ui.components.SectionDivider
 import com.notes.notes.ui.components.SectionListCard
 import com.notes.notes.ui.components.SectionRow
 import com.notes.notes.ui.components.SelectionCheck
 import com.notes.notes.ui.components.StatusCard
+import com.notes.notes.ui.components.notesFeedback
+import com.notes.notes.ui.components.notesLabel
 import com.notes.notes.ui.theme.LocalNotesExtraColors
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
-import com.notes.notes.ui.components.IconBubble
 
 @Composable
 fun DiskScreen(
@@ -172,417 +185,307 @@ fun DiskScreen(
         )
     }
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding(),
-    ) {
-        val viewportExtension = rememberLazyViewportExtensionPadding(
-            listState = listState,
-            viewportHeight = maxHeight,
-            contentKey = viewportPaddingKey,
-        )
-
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(
-                top = 16.dp,
-                bottom =
-                    contentBottomPadding +
-                            viewportExtension,
-            ),
-
-            /*
-             * Major sections add their own 12dp gaps below.
-             * File/directory rows themselves must have zero LazyColumn spacing
-             * so they continue to look like one continuous SectionListCard.
-             */
-            verticalArrangement =
-                Arrangement.Top,
-        ) {
-            item(
-                key = "disk-header",
-            ) {
-                ScreenHeader(
-                    title = strings.nav.disk,
-                    trailing = {
-                        if (
-                            uiState.disk.downloadTransfers
-                                .isNotEmpty()
-                        ) {
-                            DownloadTransfersActionChip(
-                                ring =
-                                    uiState.disk.downloadRing,
-                                indicator =
-                                    uiState.disk
-                                        .downloadDrawerIndicator,
-                                language =
-                                    uiState.settings.language,
-                                strings =
-                                    strings,
-                                onClick = {
-                                    viewModel
-                                        .clearDownloadDrawerIndicator()
-
-                                    downloadTransfersSheetVisible =
-                                        true
-                                },
-                            )
-                        }
-
-                        ActionChip(
-                            icon =
-                                Icons.Outlined.Inventory2,
+    NotesPage(
+        active = uiState.currentTab == AppTab.DISK,
+        header = {
+            val titleBar = @Composable {
+                ScreenHeader(title = strings.nav.disk) {
+                    if (uiState.disk.downloadTransfers.isNotEmpty()) {
+                        DownloadTransfersActionChip(
+                            ring = uiState.disk.downloadRing,
+                            indicator = uiState.disk.downloadDrawerIndicator,
+                            language = uiState.settings.language,
+                            strings = strings,
                             onClick = {
-                                downloadedFilesSheetVisible =
-                                    true
-
-                                viewModel
-                                    .loadDownloadedFiles()
+                                viewModel.clearDownloadDrawerIndicator()
+                                downloadTransfersSheetVisible = true
                             },
                         )
-
-                        ActionChip(
-                            icon =
-                                diskThemeModeIcon(
-                                    uiState.settings.theme.mode
-                                ),
-                            onClick =
-                                viewModel::toggleThemeMode,
-                        )
-                    },
-                )
+                    }
+                    ActionChip(
+                        icon = Icons.Outlined.Inventory2,
+                        contentDescription = notesLabel("已下载文件", "Downloaded files"),
+                        onClick = {
+                            downloadedFilesSheetVisible = true
+                            viewModel.loadDownloadedFiles()
+                        },
+                    )
+                    ActionChip(
+                        icon = diskThemeModeIcon(uiState.settings.theme.mode),
+                        contentDescription = strings.theme.mode,
+                        stateDescription = uiState.settings.theme.mode.label(strings),
+                        onClick = viewModel::toggleThemeMode,
+                    )
+                }
             }
-
-            item(
-                key = "disk-header-gap",
-            ) {
-                Spacer(
-                    modifier =
-                        Modifier.height(12.dp)
-                )
-            }
-
-            item(
-                key = "disk-controls",
-            ) {
-                GlassPanel {
+            val controls = @Composable {
+                FloatingToolbar(Modifier.fillMaxWidth(), outline = NotesGroupShape) {
                     Column(
-                        modifier = Modifier.padding(
-                            start = 16.dp,
-                            top = 12.dp,
-                            end = 16.dp,
-                            bottom = 16.dp,
-                        ),
-                        verticalArrangement =
-                            Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 5.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         BreadcrumbBar(
-                            paths =
-                                uiState.disk.paths,
-                            rootLabel =
-                                strings.fileDisk.root,
-                            onOpenRoot =
-                                viewModel::openRootDirectory,
-                            onPathClick =
-                                viewModel::jumpToPath,
+                            paths = uiState.disk.paths,
+                            rootLabel = strings.fileDisk.root,
+                            onOpenRoot = viewModel::openRootDirectory,
+                            onPathClick = viewModel::jumpToPath,
                         )
-
-                        Row(
-                            modifier =
-                                Modifier.fillMaxWidth(),
-                            horizontalArrangement =
-                                Arrangement.End,
-                        ) {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                             Row(
-                                horizontalArrangement =
-                                    Arrangement.spacedBy(8.dp),
-                                verticalAlignment =
-                                    Alignment.CenterVertically,
+                                Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                ActionChip(
-                                    icon =
-                                        Icons.Outlined.UploadFile,
-                                    onClick = {
-                                        uploadSheetVisible =
-                                            true
-                                    },
-                                )
-
-                                ActionChip(
-                                    icon =
-                                        Icons.Outlined.SwapVert,
-                                    onClick = {
-                                        sortSheetVisible =
-                                            true
-                                    },
-                                )
-
-                                ActionChip(
-                                    icon =
-                                        Icons.Outlined.Refresh,
-                                    onClick =
-                                        viewModel::
-                                        refreshCurrentDirectory,
-                                )
+                                ActionChip(Icons.Outlined.UploadFile, { uploadSheetVisible = true }, strings.fileDisk.openUploadDialog)
+                                ActionChip(Icons.Outlined.SwapVert, { sortSheetVisible = true }, strings.fileDisk.sortOptionsTitle)
+                                ActionChip(Icons.Outlined.Refresh, viewModel::refreshCurrentDirectory, strings.fileDisk.refreshDirectory)
                             }
                         }
                     }
                 }
             }
-
-            if (!uiState.session.isLoggedIn) {
-                item(
-                    key = "disk-login-gap",
-                ) {
-                    Spacer(
-                        modifier =
-                            Modifier.height(12.dp)
-                    )
-                }
-
-                item(
-                    key = "disk-login-reminder",
-                ) {
-                    LoginReminderCard(
-                        message =
-                            strings.auth.loginFirst,
-                        actionLabel =
-                            strings.common.login,
-                        onAction = {
-                            viewModel.setCurrentTab(
-                                AppTab.ACCOUNT
-                            )
-                        },
-                    )
-                }
-            } else {
-                when {
-                    uiState.disk.errorMessage
-                        .isNotBlank() -> {
-
-                        item(
-                            key = "disk-status-gap",
-                        ) {
-                            Spacer(
-                                modifier =
-                                    Modifier.height(12.dp)
-                            )
-                        }
-
-                        item(
-                            key = "disk-error",
-                        ) {
-                            StatusCard(
-                                title =
-                                    strings.fileDisk
-                                        .directoryLoadFailed,
-                                body =
-                                    uiState.disk.errorMessage,
-                                actionLabel =
-                                    strings.common.retry,
-                                onAction =
-                                    viewModel::
-                                    refreshCurrentDirectory,
-                            )
-                        }
-                    }
-
-                    uiState.disk.isLoading -> {
-                        item(
-                            key = "disk-status-gap",
-                        ) {
-                            Spacer(
-                                modifier =
-                                    Modifier.height(12.dp)
-                            )
-                        }
-
-                        item(
-                            key = "disk-loading",
-                        ) {
-                            LoadingCard(
-                                strings.fileDisk
-                                    .directoryLoading
-                            )
-                        }
-                    }
-
-                    uiState.disk.statusMessage
-                        .isNotBlank() &&
-                            uiState.disk.directories
-                                .isEmpty() &&
-                            uiState.disk.files
-                                .isEmpty() -> {
-
-                        item(
-                            key = "disk-status-gap",
-                        ) {
-                            Spacer(
-                                modifier =
-                                    Modifier.height(12.dp)
-                            )
-                        }
-
-                        item(
-                            key = "disk-empty",
-                        ) {
-                            StatusCard(
-                                title =
-                                    strings.fileDisk
-                                        .directoryEmpty,
-                                body =
-                                    strings.reading
-                                        .refreshHint,
-                            )
-                        }
-                    }
-                }
-
-                val hasEntries =
-                    !uiState.disk.isLoading &&
-                            (
-                                    uiState.disk.directories
-                                        .isNotEmpty() ||
-                                            uiState.disk.files
-                                                .isNotEmpty()
-                                    )
-
-                if (hasEntries) {
-                    item(
-                        key = "disk-entry-gap",
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                if (maxWidth >= 600.dp || (maxHeight < 440.dp && maxWidth >= 520.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Spacer(
-                            modifier =
-                                Modifier.height(12.dp)
+                        Box(Modifier.weight(.44f)) { titleBar() }
+                        Box(Modifier.weight(.56f)) { controls() }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        titleBar()
+                        controls()
+                    }
+                }
+            }
+        },
+    ) { topInset ->
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val viewportExtension = rememberLazyViewportExtensionPadding(
+                listState = listState,
+                viewportHeight = (maxHeight - topInset).coerceAtLeast(0.dp),
+                contentKey = viewportPaddingKey,
+            )
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    top = topInset,
+                    bottom = contentBottomPadding + viewportExtension,
+                ),
+                verticalArrangement = Arrangement.Top,
+            ) {
+                if (!uiState.session.isLoggedIn) {
+
+                    item(
+                        key = "disk-login-reminder",
+                    ) {
+                        LoginReminderCard(
+                            message =
+                                strings.auth.loginFirst,
+                            actionLabel =
+                                strings.common.login,
+                            onAction = {
+                                viewModel.setCurrentTab(
+                                    AppTab.ACCOUNT
+                                )
+                            },
                         )
                     }
+                } else {
+                    when {
+                        uiState.disk.errorMessage
+                            .isNotBlank() -> {
 
-                    val directoryCount =
-                        uiState.disk.directories.size
+                            item(
+                                key = "disk-error",
+                            ) {
+                                StatusCard(
+                                    title =
+                                        strings.fileDisk
+                                            .directoryLoadFailed,
+                                    body =
+                                        uiState.disk.errorMessage,
+                                    actionLabel =
+                                        strings.common.retry,
+                                    onAction =
+                                        viewModel::
+                                        refreshCurrentDirectory,
+                                )
+                            }
+                        }
 
-                    val totalEntryCount =
-                        directoryCount +
-                                uiState.disk.files.size
+                        uiState.disk.isLoading -> {
 
-                    itemsIndexed(
-                        items =
-                            uiState.disk.directories,
-                        key = {
-                                _,
-                                directory,
-                            ->
-                            "directory-${directory.id}"
-                        },
-                        contentType = {
-                                _,
-                                _,
-                            ->
-                            "disk-directory"
-                        },
-                    ) {
-                            index,
-                            directory,
-                        ->
+                            item(
+                                key = "disk-loading",
+                            ) {
+                                DirectoryPlaceholder(
+                                    strings.fileDisk
+                                        .directoryLoading
+                                )
+                            }
+                        }
 
-                        DiskLazyEntryContainer(
-                            globalIndex = index,
-                            totalCount =
-                                totalEntryCount,
-                        ) {
-                            DirectoryCard(
-                                directory =
-                                    directory,
-                                onOpen = {
-                                    viewModel
-                                        .openDirectory(
-                                            directory
-                                        )
-                                },
-                                onRename = {
-                                    renameDirectoryTarget =
-                                        directory
+                        uiState.disk.statusMessage
+                            .isNotBlank() &&
+                                uiState.disk.directories
+                                    .isEmpty() &&
+                                uiState.disk.files
+                                    .isEmpty() -> {
 
-                                    renameDraft =
-                                        directory.name
-                                },
-                                onDelete = {
-                                    deleteDirectoryTarget =
-                                        directory
-                                },
-                            )
+                            item(
+                                key = "disk-empty",
+                            ) {
+                                StatusCard(
+                                    title =
+                                        strings.fileDisk
+                                            .directoryEmpty,
+                                    body =
+                                        strings.reading
+                                            .refreshHint,
+                                )
+                            }
                         }
                     }
 
-                    /*
-                     * Files continue directly after directories in the same
-                     * visual card, but are independently lazy.
-                     */
-                    itemsIndexed(
-                        items =
-                            uiState.disk.files,
-                        key = {
-                                _,
+                    val hasEntries =
+                        !uiState.disk.isLoading &&
+                                (
+                                        uiState.disk.directories
+                                            .isNotEmpty() ||
+                                                uiState.disk.files
+                                                    .isNotEmpty()
+                                        )
+
+                    if (hasEntries) {
+
+                        val directoryCount =
+                            uiState.disk.directories.size
+
+                        val totalEntryCount =
+                            directoryCount +
+                                    uiState.disk.files.size
+
+                        itemsIndexed(
+                            items =
+                                uiState.disk.directories,
+                            key = {
+                                    _,
+                                    directory,
+                                ->
+                                "directory-${directory.id}"
+                            },
+                            contentType = {
+                                    _,
+                                    _,
+                                ->
+                                "disk-directory"
+                            },
+                        ) {
+                                index,
+                                directory,
+                            ->
+
+                            DiskLazyEntryContainer(
+                                globalIndex = index,
+                                totalCount =
+                                    totalEntryCount,
+                            ) {
+                                DirectoryCard(
+                                    directory =
+                                        directory,
+                                    onOpen = {
+                                        viewModel
+                                            .openDirectory(
+                                                directory
+                                            )
+                                    },
+                                    onRename = {
+                                        renameDirectoryTarget =
+                                            directory
+
+                                        renameDraft =
+                                            directory.name
+                                    },
+                                    onDelete = {
+                                        deleteDirectoryTarget =
+                                            directory
+                                    },
+                                )
+                            }
+                        }
+
+                        /*
+                         * Files continue directly after directories in the same
+                         * visual card, but are independently lazy.
+                         */
+                        itemsIndexed(
+                            items =
+                                uiState.disk.files,
+                            key = {
+                                    _,
+                                    file,
+                                ->
+                                "file-${file.id}"
+                            },
+                            contentType = {
+                                    _,
+                                    _,
+                                ->
+                                "disk-file"
+                            },
+                        ) {
+                                index,
                                 file,
                             ->
-                            "file-${file.id}"
-                        },
-                        contentType = {
-                                _,
-                                _,
-                            ->
-                            "disk-file"
-                        },
-                    ) {
-                            index,
-                            file,
-                        ->
 
-                        val globalIndex =
-                            directoryCount +
-                                    index
+                            val globalIndex =
+                                directoryCount +
+                                        index
 
-                        DiskLazyEntryContainer(
-                            globalIndex =
-                                globalIndex,
-                            totalCount =
-                                totalEntryCount,
-                        ) {
-                            FileCard(
-                                file =
-                                    file,
-                                selected =
-                                    uiState.reading
-                                        .selectedFile
-                                        ?.id ==
-                                            file.id,
-                                onSelect = {
-                                    viewModel
-                                        .selectReadingFile(
+                            DiskLazyEntryContainer(
+                                globalIndex =
+                                    globalIndex,
+                                totalCount =
+                                    totalEntryCount,
+                            ) {
+                                FileCard(
+                                    file =
+                                        file,
+                                    selected =
+                                        uiState.reading
+                                            .selectedFile
+                                            ?.id ==
+                                                file.id,
+                                    onSelect = {
+                                        viewModel
+                                            .selectReadingFile(
+                                                file
+                                            )
+                                    },
+                                    onRename = {
+                                        renameFileTarget =
                                             file
-                                        )
-                                },
-                                onRename = {
-                                    renameFileTarget =
-                                        file
 
-                                    renameDraft =
-                                        file.name
-                                },
-                                onDelete = {
-                                    deleteFileTarget =
-                                        file
-                                },
-                                onDownload = {
-                                    viewModel
-                                        .downloadFile(
+                                        renameDraft =
+                                            file.name
+                                    },
+                                    onDelete = {
+                                        deleteFileTarget =
                                             file
-                                        )
-                                },
-                            )
+                                    },
+                                    onDownload = {
+                                        viewModel
+                                            .downloadFile(
+                                                file
+                                            )
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -804,8 +707,7 @@ fun DiskScreen(
  * Entry point to the running downloads.
  *
  * The ring inside the button mirrors the byte progress of the current download round. It is drawn
- * against the inner edge of the unchanged button, so its size, click area and interaction stay exactly
- * as they were. The state is never carried by colour alone: the very same information is exposed to
+ * against the inner edge of the icon. The progress and notification state are also exposed to
  * accessibility services as the button's state description.
  */
 @Composable
@@ -849,18 +751,8 @@ private fun DownloadTransfersActionChip(
             "$ringDescription; $indicatorDescription"
         }
 
-    /*
-     * ActionChip is 42dp. An 8dp indicator aligned at TopEnd and shifted (-2dp, +2dp)
-     * has its centre at approximately (36dp, 6dp), whose distance from the button centre
-     * (21dp, 21dp) is ~21.2dp: the indicator centre therefore lies essentially on the
-     * button's circular edge, as intended.
-     */
-    Box(
-        modifier =
-            Modifier.size(
-                42.dp
-            )
-    ) {
+    // The 42dp visual sits inside a 48dp hit area. Anchor the dot to the visual edge.
+    Box(modifier = Modifier.size(48.dp)) {
         ActionChip(
             icon =
                 Icons.Outlined.Download,
@@ -917,8 +809,8 @@ private fun DownloadTransfersActionChip(
                             Alignment.TopEnd
                         )
                         .offset(
-                            x = (-2).dp,
-                            y = 2.dp,
+                            x = (-5).dp,
+                            y = 5.dp,
                         ),
                 shape =
                     CircleShape,
@@ -974,43 +866,11 @@ private fun DiskLazyEntryContainer(
         globalIndex ==
                 totalCount - 1
 
-    val shape =
-        remember(
-            isFirst,
-            isLast,
-        ) {
-            when {
-                isFirst && isLast -> {
-                    RoundedCornerShape(
-                        24.dp
-                    )
-                }
-
-                isFirst -> {
-                    RoundedCornerShape(
-                        topStart = 24.dp,
-                        topEnd = 24.dp,
-                        bottomEnd = 0.dp,
-                        bottomStart = 0.dp,
-                    )
-                }
-
-                isLast -> {
-                    RoundedCornerShape(
-                        topStart = 0.dp,
-                        topEnd = 0.dp,
-                        bottomEnd = 24.dp,
-                        bottomStart = 24.dp,
-                    )
-                }
-
-                else -> {
-                    RoundedCornerShape(
-                        0.dp
-                    )
-                }
-            }
-        }
+    val shape = remember(isFirst, isLast) {
+        val top = if (isFirst) NotesGroupRadius else 0.dp
+        val bottom = if (isLast) NotesGroupRadius else 0.dp
+        RoundedCornerShape(topStart = top, topEnd = top, bottomEnd = bottom, bottomStart = bottom)
+    }
 
     val extraColors =
         LocalNotesExtraColors.current
@@ -1028,20 +888,6 @@ private fun DiskLazyEntryContainer(
                     isFirst,
                 keepBottomBorder =
                     isLast,
-            )
-            .padding(
-                top =
-                    if (isFirst) {
-                        4.dp
-                    } else {
-                        0.dp
-                    },
-                bottom =
-                    if (isLast) {
-                        4.dp
-                    } else {
-                        0.dp
-                    },
             ),
     ) {
         content()
@@ -1165,8 +1011,9 @@ private fun DirectoryCard(
         scrollableTitle = true,
         onClick = onOpen,
         trailing = {
-            RowActionButton(icon = Icons.Outlined.Edit, onClick = onRename)
+            RowActionButton(icon = Icons.Outlined.Edit, contentDescription = notesLabel("重命名", "Rename"), onClick = onRename)
             RowActionButton(
+                contentDescription = notesLabel("删除", "Delete"),
                 icon = Icons.Outlined.Delete,
                 onClick = onDelete,
                 tint = MaterialTheme.colorScheme.error,
@@ -1195,9 +1042,10 @@ private fun FileCard(
         scrollableTitle = true,
         onClick = onSelect,
         trailing = {
-            RowActionButton(icon = Icons.Outlined.Download, onClick = onDownload)
-            RowActionButton(icon = Icons.Outlined.Edit, onClick = onRename)
+            RowActionButton(icon = Icons.Outlined.Download, contentDescription = notesLabel("下载", "Download"), onClick = onDownload)
+            RowActionButton(icon = Icons.Outlined.Edit, contentDescription = notesLabel("重命名", "Rename"), onClick = onRename)
             RowActionButton(
+                contentDescription = notesLabel("删除", "Delete"),
                 icon = Icons.Outlined.Delete,
                 onClick = onDelete,
                 tint = MaterialTheme.colorScheme.error,
@@ -1205,6 +1053,95 @@ private fun FileCard(
             )
         },
     )
+}
+
+private enum class SheetActionStyle { Accent, Quiet, Primary, Destructive }
+
+/** Compact visible capsule inside Material's full touch target. Let a FlowRow wrap at large font sizes. */
+@Composable
+private fun SheetAction(
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    style: SheetActionStyle = SheetActionStyle.Accent,
+    icon: ImageVector? = null,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val source = remember { MutableInteractionSource() }
+    val ink = when (style) {
+        SheetActionStyle.Accent -> colors.primary
+        SheetActionStyle.Quiet -> colors.onSurfaceVariant
+        SheetActionStyle.Primary -> colors.onPrimary
+        SheetActionStyle.Destructive -> colors.error
+    }
+    val fill = when {
+        !enabled -> colors.onSurface.copy(alpha = .055f)
+        style == SheetActionStyle.Primary -> colors.primary
+        style == SheetActionStyle.Quiet -> colors.surfaceVariant
+        else -> ink.copy(alpha = .085f)
+    }
+    val outline = when {
+        !enabled -> colors.onSurface.copy(alpha = .075f)
+        style == SheetActionStyle.Primary -> colors.primary
+        else -> ink.copy(alpha = .20f)
+    }
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        color = fill,
+        contentColor = if (enabled) ink else colors.onSurface.copy(alpha = .38f),
+        border = BorderStroke(1.dp, outline),
+        interactionSource = source,
+        modifier = modifier.notesFeedback(source, CircleShape, enabled),
+    ) {
+        Row(
+            Modifier.heightIn(min = 34.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (icon != null) Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+            Text(text = label, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+@Composable
+private fun TransferActions(
+    label: String,
+    pause: Boolean,
+    showToggle: Boolean,
+    showDelete: Boolean,
+    busy: Boolean,
+    language: AppLanguage,
+    onPauseAll: () -> Unit,
+    onResumeAll: () -> Unit,
+    onDeleteAll: () -> Unit,
+) {
+    if (!showToggle && !showDelete) return
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+    ) {
+        if (showToggle) {
+            SheetAction(
+                label = label, enabled = !busy,
+                icon = if (pause) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                onClick = { if (pause) onPauseAll() else onResumeAll() },
+            )
+        }
+        if (showDelete) {
+            SheetAction(
+                label = when (language) {
+                    AppLanguage.ZH_CN -> "全部删除"
+                    AppLanguage.EN_US -> "Delete all"
+                },
+                enabled = !busy, style = SheetActionStyle.Destructive,
+                icon = Icons.Outlined.Delete, onClick = onDeleteAll,
+            )
+        }
+    }
 }
 
 @Composable
@@ -1218,8 +1155,7 @@ private fun SortBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp)
-                .padding(bottom = 28.dp),
+                .padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(strings.fileDisk.sortOptionsTitle, style = MaterialTheme.typography.titleLarge)
@@ -1278,8 +1214,7 @@ private fun DownloadedFilesBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp)
-                .padding(bottom = 28.dp),
+                .padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
@@ -1329,6 +1264,7 @@ private fun DownloadedFilesBottomSheet(
                                 },
                                 trailing = {
                                     RowActionButton(
+                                        contentDescription = notesLabel("删除", "Delete"),
                                         icon = Icons.Outlined.Delete,
                                         onClick = {
                                             onDeleteFile(file)
@@ -1389,52 +1325,21 @@ private fun DownloadTransfersBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp)
-                .padding(bottom = 28.dp),
+                .padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
+            Text(
+                text = strings.transfers.activeTransfers,
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = strings.transfers.activeTransfers,
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleLarge,
-                )
-
-                if (hasTransferring || hasResumable) {
-                    TextButton(
-                        enabled = !busy,
-                        onClick = {
-                            if (hasTransferring) {
-                                onPauseAll()
-                            } else {
-                                onResumeAll()
-                            }
-                        },
-                    ) {
-                        Text(globalActionLabel)
-                    }
-
-                    TextButton(
-                        enabled = !busy,
-                        onClick = onDeleteAll,
-                    ) {
-                        Text(
-                            text =
-                                when (uiState.settings.language) {
-                                    AppLanguage.ZH_CN ->
-                                        "全部删除"
-
-                                    AppLanguage.EN_US ->
-                                        "Delete all"
-                                },
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            }
+                style = MaterialTheme.typography.titleLarge,
+            )
+            TransferActions(
+                label = globalActionLabel, pause = hasTransferring,
+                showToggle = hasTransferring || hasResumable,
+                showDelete = hasTransferring || hasResumable,
+                busy = busy, language = uiState.settings.language,
+                onPauseAll = onPauseAll, onResumeAll = onResumeAll, onDeleteAll = onDeleteAll,
+            )
 
             SectionListCard {
                 uiState.disk.downloadTransfers.forEachIndexed { index, transfer ->
@@ -1449,6 +1354,7 @@ private fun DownloadTransfersBottomSheet(
                         when (transfer.phase) {
                             DownloadPhase.TRANSFERRING -> {
                                 RowActionButton(
+                                    contentDescription = notesLabel("暂停", "Pause"),
                                     icon = Icons.Outlined.Pause,
                                     enabled = !busy,
                                     onClick = {
@@ -1461,6 +1367,7 @@ private fun DownloadTransfersBottomSheet(
                             // retry, or a destructive cancel.
                             DownloadPhase.PAUSED, DownloadPhase.FAILED -> {
                                 RowActionButton(
+                                    contentDescription = notesLabel("继续", "Resume"),
                                     icon = Icons.Outlined.PlayArrow,
                                     enabled = !busy,
                                     onClick = {
@@ -1469,6 +1376,7 @@ private fun DownloadTransfersBottomSheet(
                                 )
 
                                 RowActionButton(
+                                    contentDescription = notesLabel("删除", "Delete"),
                                     icon = Icons.Outlined.Delete,
                                     enabled = !busy,
                                     onClick = {
@@ -1530,81 +1438,107 @@ private fun UploadBottomSheet(
 
     val transfersInFlight = uploadTransfers.isNotEmpty()
 
-    NotesModalBottomSheet(
-        onDismissRequest = onDismiss,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
+    val creating = currentPage == UploadSubPage.CREATE_FOLDER
+    val canModifyUploadCandidates = !transferActionBusy && !isUploading
+    val hasUploadCandidates = uploadCandidates.isNotEmpty()
+    val actions: (@Composable () -> Unit)? = if (!creating && transfersInFlight) null else {
+        {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = if (
-                        currentPage == UploadSubPage.CREATE_FOLDER
-                    ) {
-                        strings.fileDisk.createFolderTitle
-                    } else {
-                        strings.fileDisk.uploadFilesTitle
-                    },
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    InfoPill(
-                        label = strings.fileDisk.uploadTypeDirectory,
-                        highlighted =
-                            currentPage == UploadSubPage.CREATE_FOLDER,
-                        onClick = {
-                            currentPage = UploadSubPage.CREATE_FOLDER
-                        },
+                if (creating) {
+                    SheetAction(
+                        label = strings.common.create, style = SheetActionStyle.Primary,
+                        enabled = folderName.isNotBlank(), onClick = onCreateFolder,
+                        modifier = Modifier.fillMaxWidth(),
                     )
-
-                    InfoPill(
-                        label = strings.fileDisk.uploadTypeFile,
-                        highlighted =
-                            currentPage == UploadSubPage.UPLOAD_FILES,
-                        onClick = {
-                            currentPage = UploadSubPage.UPLOAD_FILES
-                        },
+                } else {
+                    val uploadWeight = if (LocalDensity.current.fontScale > 1.15f) 1.45f else 2f
+                    SheetAction(
+                        label = strings.fileDisk.pickFiles,
+                        enabled = canModifyUploadCandidates, onClick = onPickFiles,
+                        modifier = Modifier.weight(1f),
+                    )
+                    SheetAction(
+                        label = strings.fileDisk.clearSelectedFiles, style = SheetActionStyle.Quiet,
+                        enabled = canModifyUploadCandidates && hasUploadCandidates, onClick = onClearCandidates,
+                        modifier = Modifier.weight(1f),
+                    )
+                    SheetAction(
+                        label = strings.common.upload, style = SheetActionStyle.Primary,
+                        enabled = canModifyUploadCandidates && hasUploadCandidates, onClick = onUpload,
+                        modifier = Modifier.weight(uploadWeight),
                     )
                 }
             }
+        }
+    }
 
-            if (currentPage == UploadSubPage.CREATE_FOLDER) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    OutlinedTextField(
-                        value = folderName,
-                        onValueChange = onFolderNameChange,
-                        modifier = Modifier.fillMaxWidth(),
-                        label = {
-                            Text(strings.fileDisk.dirName)
-                        },
-                        singleLine = true,
-                    )
-
-                    PrimaryActionButton(
-                        label = strings.common.create,
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = folderName.isNotBlank(),
-                        onClick = onCreateFolder,
-                    )
+    NotesModalBottomSheet(
+        onDismissRequest = onDismiss,
+        scrollKey = currentPage to transfersInFlight,
+        footer = actions,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth()
+                .padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = if (actions == null) 18.dp else 6.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val room = maxWidth / LocalDensity.current.fontScale
+                val title = if (creating) strings.fileDisk.createFolderTitle else strings.fileDisk.uploadFilesTitle
+                val switches = @Composable {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        InfoPill(
+                            label = strings.fileDisk.uploadTypeDirectory,
+                            highlighted = creating,
+                            onClick = { currentPage = UploadSubPage.CREATE_FOLDER },
+                        )
+                        InfoPill(
+                            label = strings.fileDisk.uploadTypeFile,
+                            highlighted = !creating,
+                            onClick = { currentPage = UploadSubPage.UPLOAD_FILES },
+                        )
+                    }
                 }
+                if (room >= 238.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = title,
+                            modifier = Modifier.weight(1f),
+                            style = if (room >= 292.dp) MaterialTheme.typography.titleLarge
+                            else MaterialTheme.typography.titleMedium,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
+                        switches()
+                    }
+                } else {
+                    // Keep the switch reachable at accessibility font sizes.
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                        Text(title, Modifier.fillMaxWidth(), style = MaterialTheme.typography.titleMedium)
+                        switches()
+                    }
+                }
+            }
+
+            if (creating) {
+                OutlinedTextField(
+                    value = folderName,
+                    onValueChange = onFolderNameChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(strings.fileDisk.dirName) },
+                    singleLine = true,
+                )
             } else {
                 /*
                  * Once the batch exists, the selection UI disappears entirely. This makes it
@@ -1657,6 +1591,7 @@ private fun UploadBottomSheet(
                                     iconTint = iconTint,
                                     trailing = {
                                         RowActionButton(
+                                            contentDescription = notesLabel("删除", "Delete"),
                                             icon = Icons.Outlined.Delete,
                                             enabled =
                                                 !transferActionBusy &&
@@ -1680,44 +1615,6 @@ private fun UploadBottomSheet(
                             }
                         }
                     }
-
-                    val hasUploadCandidates =
-                        uploadCandidates.isNotEmpty()
-
-                    val canModifyUploadCandidates =
-                        !transferActionBusy && !isUploading
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        SecondaryActionButton(
-                            label = strings.fileDisk.pickFiles,
-                            modifier = Modifier.weight(1f),
-                            enabled = canModifyUploadCandidates,
-                            onClick = onPickFiles,
-                        )
-
-                        SecondaryActionButton(
-                            label = strings.fileDisk.clearSelectedFiles,
-                            modifier = Modifier.weight(1f),
-                            enabled =
-                                canModifyUploadCandidates &&
-                                        hasUploadCandidates,
-                            onClick = onClearCandidates,
-                        )
-
-                        PrimaryActionButton(
-                            label = strings.common.upload,
-                            modifier = Modifier.weight(2f),
-                            enabled =
-                                canModifyUploadCandidates &&
-                                        hasUploadCandidates,
-                            onClick = onUpload,
-                        )
-                    }
-
                 }
             }
         }
@@ -1763,52 +1660,12 @@ private fun UploadTransferPanel(
     Column(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (
-            hasTransferring ||
-            hasPaused ||
-            hasDeletable
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (hasTransferring || hasPaused) {
-                    TextButton(
-                        enabled = !busy,
-                        onClick = {
-                            if (hasTransferring) {
-                                onPauseAll()
-                            } else {
-                                onResumeAll()
-                            }
-                        },
-                    ) {
-                        Text(globalActionLabel)
-                    }
-                }
-
-                if (hasDeletable) {
-                    TextButton(
-                        enabled = !busy,
-                        onClick = onDeleteAll,
-                    ) {
-                        Text(
-                            text =
-                                when (language) {
-                                    AppLanguage.ZH_CN ->
-                                        "全部删除"
-
-                                    AppLanguage.EN_US ->
-                                        "Delete all"
-                                },
-                            color =
-                                MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            }
-        }
+        TransferActions(
+            label = globalActionLabel, pause = hasTransferring,
+            showToggle = hasTransferring || hasPaused, showDelete = hasDeletable,
+            busy = busy, language = language,
+            onPauseAll = onPauseAll, onResumeAll = onResumeAll, onDeleteAll = onDeleteAll,
+        )
 
         SectionListCard {
             transfers.forEachIndexed { index, transfer ->
@@ -1825,7 +1682,7 @@ private fun UploadTransferPanel(
                     }
 
                     else -> {
-                        0f
+                        null
                     }
                 }
 
@@ -1836,6 +1693,7 @@ private fun UploadTransferPanel(
                     when (transfer.phase) {
                         UploadPhase.TRANSFERRING -> {
                             RowActionButton(
+                                contentDescription = notesLabel("暂停", "Pause"),
                                 icon = Icons.Outlined.Pause,
                                 enabled = !busy,
                                 onClick = {
@@ -1846,6 +1704,7 @@ private fun UploadTransferPanel(
 
                         UploadPhase.PAUSED -> {
                             RowActionButton(
+                                contentDescription = notesLabel("继续", "Resume"),
                                 icon = Icons.Outlined.PlayArrow,
                                 enabled = !busy,
                                 onClick = {
@@ -1854,6 +1713,7 @@ private fun UploadTransferPanel(
                             )
 
                             RowActionButton(
+                                contentDescription = notesLabel("删除", "Delete"),
                                 icon = Icons.Outlined.Delete,
                                 enabled = !busy,
                                 onClick = {
@@ -1918,6 +1778,13 @@ private fun TransferProgressRow(
                 overflow = TextOverflow.Ellipsis,
             )
 
+            if (progress != null) {
+                Text(
+                    text = "${(progress.coerceIn(0f, 1f) * 100f).toInt()}%",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = LocalNotesExtraColors.current.textMuted,
+                )
+            }
             if (progress == null) {
                 androidx.compose.material3.LinearProgressIndicator(
                     modifier = Modifier.fillMaxWidth(),
@@ -2285,12 +2152,14 @@ private fun fileMetadata(file: FileEntry): String {
     return pieces.joinToString("\n")
 }
 
+@Composable
 private fun fileVisual(file: FileEntry): Pair<ImageVector, Color> = when (file.type.lowercase()) {
-    "pdf" -> Icons.Outlined.PictureAsPdf to Color(0xFFE35D6A)
-    "md" -> Icons.AutoMirrored.Outlined.Article to Color(0xFF3390EC)
-    else -> Icons.Outlined.Description to Color(0xFF7A8DA1)
+    "pdf" -> Icons.Outlined.PictureAsPdf to MaterialTheme.colorScheme.error
+    "md" -> Icons.AutoMirrored.Outlined.Article to MaterialTheme.colorScheme.primary
+    else -> Icons.Outlined.Description to MaterialTheme.colorScheme.onSurfaceVariant
 }
 
+@Composable
 private fun transferFileVisual(
     fileName: String,
 ): Pair<ImageVector, Color> {
@@ -2300,17 +2169,18 @@ private fun transferFileVisual(
 
     return when (extension) {
         "pdf" ->
-            Icons.Outlined.PictureAsPdf to Color(0xFFE35D6A)
+            Icons.Outlined.PictureAsPdf to MaterialTheme.colorScheme.error
 
         "md",
         "markdown" ->
-            Icons.AutoMirrored.Outlined.Article to Color(0xFF3390EC)
+            Icons.AutoMirrored.Outlined.Article to MaterialTheme.colorScheme.primary
 
         else ->
-            Icons.Outlined.Description to Color(0xFF7A8DA1)
+            Icons.Outlined.Description to MaterialTheme.colorScheme.onSurfaceVariant
     }
 }
 
+@Composable
 private fun downloadedFileVisual(
     file: DownloadedFileEntry,
 ): Pair<ImageVector, Color> =
