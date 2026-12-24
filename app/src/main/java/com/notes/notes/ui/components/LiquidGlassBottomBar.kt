@@ -77,7 +77,7 @@ internal fun LiquidGlassBottomBar(
         )
     }
     val selected = items.indexOfFirst { it.tab == currentTab }.coerceAtLeast(0)
-    val current by rememberUpdatedState(selected)
+    // The view model filters reselects against live state. Two taps can precede recomposition.
     val select by rememberUpdatedState(onSelectTab)
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val motion = LocalMotionEnabled.current
@@ -162,7 +162,7 @@ internal fun LiquidGlassBottomBar(
                                         (tracker.calculateVelocity().x * sign / pitch * .035f).coerceIn(-.26f, .26f)
                                     } else 0f
                                     val target = (bounded + lead).roundToInt().coerceIn(items.indices)
-                                    if (target != current) select(items[target].tab)
+                                    select(items[target].tab)
                                     break
                                 }
                             }
@@ -199,7 +199,7 @@ internal fun LiquidGlassBottomBar(
                                 onClick = {
                                     // Also covers keyboard and accessibility activation.
                                     contact = null
-                                    if (current != index) select(item.tab)
+                                    select(item.tab)
                                 },
                             )
                             .then(if (focused) Modifier.border(2.dp, colors.onSurface, CircleShape) else Modifier),

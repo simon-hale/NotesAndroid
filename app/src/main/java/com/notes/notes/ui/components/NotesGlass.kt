@@ -401,6 +401,11 @@ private fun Modifier.glassBevel(outline: RoundedCornerShape, width: Dp, dark: Bo
 }
 
 @Composable
+private fun rememberGlassInput(source: HazeState) = remember(source) {
+    HazeInput.Sources(source, retention = HazeSourceRetention.ClearWhenUnavailable)
+}
+
+@Composable
 internal fun Modifier.notesGlass(
     role: GlassRole,
     outline: RoundedCornerShape = RoundedCornerShape(50),
@@ -444,9 +449,7 @@ internal fun Modifier.notesGlass(
         surface.background(if (dark) Color.White.copy(alpha = .062f) else colors.primary.copy(alpha = .058f))
             .graphicsLayer { alpha = if (dark) .075f else .22f }
     } else surface.background(panel)
-    val input = remember(source) {
-        HazeInput.Sources(source, retention = HazeSourceRetention.ClearWhenUnavailable)
-    }
+    val input = rememberGlassInput(source)
     val style = remember(outline, role, panel, dark, motion) {
         glassStyle(role, outline, panel, dark, motion)
     }
@@ -480,12 +483,8 @@ internal fun Modifier.raisedRailGlass(rail: HazeState): Modifier {
     val page = LocalGlassSource.current ?: return this
     val panel = MaterialTheme.colorScheme.surface
     val dark = panel.luminance() < .5f
-    val face = remember(page) {
-        HazeInput.Sources(page, retention = HazeSourceRetention.ClearWhenUnavailable)
-    }
-    val edge = remember(rail) {
-        HazeInput.Sources(rail, retention = HazeSourceRetention.ClearWhenUnavailable)
-    }
+    val face = rememberGlassInput(page)
+    val edge = rememberGlassInput(rail)
     val outline = remember { RoundedCornerShape(50) }
     val through = remember(dark) { liftedOptics(outline, dark, rim = false) }
     val folded = remember(dark) { liftedOptics(outline, dark, rim = true) }
