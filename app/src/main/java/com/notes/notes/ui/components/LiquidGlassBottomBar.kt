@@ -1,7 +1,9 @@
 package com.notes.notes.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -50,16 +52,13 @@ import kotlin.math.roundToInt
 private data class TabItem(val tab: AppTab, val icon: ImageVector, val label: String)
 
 private const val HoldMillis = 140L
-private const val TapLeadMillis = 48L
-
-// Only the artwork waits. The selected tab and accessibility state always come from the app.
-private class TapCue(val from: Int, val to: Int)
 
 // A fresh contact owns the hold timer. Its position stays fractional until the pointer is lifted.
 @Stable
 private class RailContact(initial: Float) {
     var position by mutableFloatStateOf(initial)
     var tracking by mutableStateOf(false)
+    var released by mutableStateOf(false)
 }
 
 @Composable
@@ -92,19 +91,13 @@ internal fun LiquidGlassBottomBar(
         delay(HoldMillis)
         if (contact === finger) finger.tracking = true
     }
-    val tracking = contact?.tracking == true
-    var tap by remember { mutableStateOf<TapCue?>(null) }
-    LaunchedEffect(tap, tracking, motion) {
-        val cue = tap ?: return@LaunchedEffect
-        if (motion && !tracking) delay(TapLeadMillis)
-        if (tap === cue) tap = null
-    }
-    val visualSlot = tap?.takeIf { motion && !tracking && selected == it.to }?.from ?: selected
-    val highlighted by remember(visualSlot, contact) {
+    // Only a hold owns a spring. A new down also interrupts a previous release.
+    val hold = contact?.takeIf { it.tracking }
+    val tracking = hold != null && !hold.released
+    val highlighted by remember(selected, hold, tracking) {
         derivedStateOf {
-            val finger = contact
-            if (finger?.tracking == true) finger.position.roundToInt().coerceIn(items.indices)
-            else visualSlot
+            if (tracking) hold.position.roundToInt().coerceIn(items.indices)
+            else selected
         }
     }
 
@@ -153,13 +146,14 @@ internal fun LiquidGlassBottomBar(
                                         point.consume()
                                         break
                                     }
-                                    if (moved || point.uptimeMillis - down.uptimeMillis >= HoldMillis) {
+                                    if (point.pressed && point.uptimeMillis - down.uptimeMillis >= HoldMillis) {
                                         finger.tracking = true
-                                    } else {
-                                        // A short tap remains a regular selectable click, including accessibility.
+                                    } else if (!moved) {
+                                        // The child selectable commits a tap on up without a timer.
                                         if (!point.pressed) break
                                         continue
                                     }
+                                    // A quick horizontal swipe can still select on up, but cannot lift.
                                 }
                                 point.consume()
                                 if (!point.pressed) {
@@ -173,13 +167,17 @@ internal fun LiquidGlassBottomBar(
                                 }
                             }
                         } finally {
-                            if (contact === finger) contact = null
+                            if (contact === finger) {
+                                if (finger.tracking) finger.released = true else contact = null
+                            }
                         }
                     }
                 },
             contentAlignment = Alignment.CenterStart,
         ) {
-            RailLens(metrics, items.size, visualSlot, contact, motion, if (optics) railSource else null)
+            RailLens(metrics, items.size, selected, hold, motion, if (optics) railSource else null) {
+                if (contact === it) contact = null
+            }
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 items.forEachIndexed { index, item ->
                     val source = remember { MutableInteractionSource() }
@@ -190,23 +188,24 @@ internal fun LiquidGlassBottomBar(
                         hovered -> colors.onSurface
                         else -> colors.onSurfaceVariant
                     }
-                    val animatedInk by animateColorAsState(ink, tween(if (motion) 85 else 0), label = "tab-ink")
+                    val tint = if (motion && tracking) {
+                        animateColorAsState(ink, tween(85), label = "tab-ink").value
+                    } else ink
                     Box(
                         Modifier.weight(1f).fillMaxHeight()
                             .selectable(
                                 selected = selected == index, interactionSource = source, indication = null,
                                 role = Role.Tab,
                                 onClick = {
-                                    if (current != index || (tap != null && tap?.to != index)) {
-                                        tap = if (motion) TapCue(visualSlot, index) else null
-                                        select(item.tab)
-                                    }
+                                    // Also covers keyboard and accessibility activation.
+                                    contact = null
+                                    if (current != index) select(item.tab)
                                 },
                             )
                             .then(if (focused) Modifier.border(2.dp, colors.onSurface, CircleShape) else Modifier),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(item.icon, item.label, Modifier.size(23.dp), tint = animatedInk)
+                        Icon(item.icon, item.label, Modifier.size(23.dp), tint = tint)
                     }
                 }
             }
@@ -219,27 +218,35 @@ internal fun LiquidGlassBottomBar(
 private fun RailLens(
     metrics: BottomBarLayoutMetrics,
     count: Int,
-    visualSlot: Int,
-    contact: RailContact?,
+    selected: Int,
+    hold: RailContact?,
     motion: Boolean,
     rail: HazeState?,
+    onSettled: (RailContact) -> Unit,
 ) {
-    val tracking = contact?.tracking == true
-    val target = if (contact != null && tracking) contact.position else visualSlot.toFloat()
+    val tracking = hold != null && !hold.released
+    val target = if (tracking) hold.position else selected.toFloat()
+    val animated = motion && hold != null
     val follow = animateFloatAsState(
         target,
         animationSpec = when {
-            !motion -> tween(0)
+            !animated -> snap()
             tracking -> spring(dampingRatio = .98f, stiffness = 2450f, visibilityThreshold = .001f)
             else -> spring(dampingRatio = .86f, stiffness = 820f, visibilityThreshold = .001f)
         },
         label = "rail-position",
     )
-    val lift = animateFloatAsState(
-        if (tracking && motion) 1f else 0f,
-        animationSpec = spring(dampingRatio = .88f, stiffness = if (tracking) 880f else 640f),
-        label = "rail-pressure",
-    )
+    val lift = remember(hold) { Animatable(0f) }
+    LaunchedEffect(hold, tracking, motion) {
+        if (hold == null) return@LaunchedEffect
+        if (motion) {
+            lift.animateTo(
+                if (tracking) 1f else 0f,
+                spring(dampingRatio = .88f, stiffness = if (tracking) 880f else 640f),
+            )
+        }
+        if (!tracking) onSettled(hold)
+    }
     val accent = MaterialTheme.colorScheme.primary
     val rest = metrics.lensVisualSize
     val overhang = minOf(5.dp, metrics.screenBottomGap * .75f)
@@ -248,7 +255,7 @@ private fun RailLens(
     // offset places the source at its actual sampling position, including in RTL.
     Box(
         Modifier.size(rest).offset {
-            val x = if (motion) follow.value else target
+            val x = if (animated) follow.value else target
             IntOffset(((x + .5f) * metrics.itemTouchSize.toPx() - rest.toPx() * .5f).roundToInt(), 0)
         },
     ) {
@@ -256,7 +263,7 @@ private fun RailLens(
             Box(
                 Modifier.matchParentSize()
                     .graphicsLayer {
-                        val pressure = if (motion) lift.value.coerceIn(0f, 1f) else 0f
+                        val pressure = if (animated) lift.value.coerceIn(0f, 1f) else 0f
                         val factor = 1f + (diameter / rest - 1f) * pressure
                         scaleX = factor
                         scaleY = factor
@@ -270,7 +277,7 @@ private fun RailLens(
                     ),
             )
         }
-        if (showGlass && motion && rail != null) {
+        if (showGlass && animated && rail != null) {
             // Measure at the final diameter. No upscaled bitmap or remeasurement on every frame.
             Box(
                 Modifier.matchParentSize()
