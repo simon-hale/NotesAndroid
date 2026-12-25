@@ -119,6 +119,7 @@ import com.notes.notes.ui.components.SectionDivider
 import com.notes.notes.ui.components.SectionListCard
 import com.notes.notes.ui.components.SectionRow
 import com.notes.notes.ui.components.StatusCard
+import com.notes.notes.ui.components.isLandscapeWindow
 import com.notes.notes.ui.components.matteGroup
 import com.notes.notes.ui.components.notesFeedback
 import com.notes.notes.ui.components.notesLabel
@@ -136,6 +137,7 @@ fun DiskScreen(
     val strings = stringsFor(uiState.settings.language)
     val context = androidx.compose.ui.platform.LocalContext.current
     val listState = rememberLazyListState()
+    val landscape = isLandscapeWindow()
     var sortSheetVisible by rememberSaveable { mutableStateOf(false) }
     var uploadSheetVisible by rememberSaveable { mutableStateOf(false) }
     var downloadTransfersSheetVisible by rememberSaveable { mutableStateOf(false) }
@@ -182,6 +184,7 @@ fun DiskScreen(
 
     NotesPage(
         active = uiState.currentTab == AppTab.DISK,
+        headerAtStart = landscape,
         header = {
             val titleBar = @Composable {
                 ScreenHeader(title = strings.nav.disk) {
@@ -240,7 +243,7 @@ fun DiskScreen(
                 }
             }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                if (maxWidth >= 600.dp || (maxHeight < 440.dp && maxWidth >= 520.dp)) {
+                if (!landscape && (maxWidth >= 600.dp || (maxHeight < 440.dp && maxWidth >= 520.dp))) {
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -259,7 +262,7 @@ fun DiskScreen(
         },
     ) { topInset ->
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val viewportExtension = rememberLazyViewportExtensionPadding(
+            val viewportExtension = if (landscape) 0.dp else rememberLazyViewportExtensionPadding(
                 listState = listState,
                 viewportHeight = (maxHeight - topInset).coerceAtLeast(0.dp),
                 contentKey = viewportPaddingKey,

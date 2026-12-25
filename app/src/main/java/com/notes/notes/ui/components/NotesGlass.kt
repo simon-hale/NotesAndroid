@@ -2,6 +2,7 @@
 
 package com.notes.notes.ui.components
 
+import android.content.res.Configuration
 import android.graphics.RenderEffect as AndroidEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
@@ -38,6 +39,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
@@ -573,6 +575,11 @@ internal fun FloatingToolbar(
 internal fun Modifier.blockPointerPassthrough(): Modifier =
     pointerInput(Unit) { awaitCancellation() }
 
+// Window orientation, not the remaining height after IME padding or a tablet width breakpoint.
+@Composable
+internal fun isLandscapeWindow(): Boolean =
+    LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
 /**
  * Measure the pinned controls before laying out the list. Content padding is correct from frame
  * one, including at large font scales. The source never contains its own effects or an adjacent tab.
@@ -582,6 +589,7 @@ internal fun NotesPage(
     active: Boolean,
     modifier: Modifier = Modifier,
     maxContentWidth: Dp = 840.dp,
+    headerAtStart: Boolean = false,
     header: @Composable () -> Unit,
     content: @Composable (topInset: Dp) -> Unit,
 ) {
@@ -590,15 +598,21 @@ internal fun NotesPage(
     CompositionLocalProvider(LocalGlassSource provides source) {
         Box(modifier.fillMaxSize().statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
             SubcomposeLayout(Modifier.fillMaxSize()) { constraints ->
-                // Keep the original content width on tablets. The light field spans the window.
-                val contentWidth = minOf(constraints.maxWidth, maxContentWidth.roundToPx())
-                val margin = ((constraints.maxWidth - contentWidth) / 2).toDp()
+                // A side header occupies only its own half, including its hit test area.
+                // The backdrop still spans the window so the two panes share one light field.
+                val width = constraints.maxWidth
+                val half = width / 2
+                val contentWidth = if (headerAtStart) half else minOf(width, maxContentWidth.roundToPx())
+                val margin = if (headerAtStart) 0.dp else ((width - contentWidth) / 2).toDp()
                 val gutter = margin + if (contentWidth < 360.dp.roundToPx()) 10.dp else 16.dp
+                val inner = if (headerAtStart) 8.dp else gutter
+                val headerWidth = if (headerAtStart) half else width
                 val head = subcompose("header") {
                     Column(
                         modifier = Modifier.fillMaxWidth().notesArrival()
                             .blockPointerPassthrough()
                             .drawWithCache {
+                                if (headerAtStart) return@drawWithCache onDrawBehind { }
                                 val fade = Brush.verticalGradient(
                                     0f to paper, .72f to paper.copy(alpha = .94f),
                                     1f to paper.copy(alpha = 0f),
@@ -608,18 +622,19 @@ internal fun NotesPage(
                                     drawRect(fade, size = size.copy(height = size.height + 8.dp.toPx()))
                                 }
                             }
-                            .padding(horizontal = gutter, vertical = 8.dp),
+                            .padding(start = gutter, end = inner, top = 8.dp, bottom = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         content = { header() },
                     )
-                }.single().measure(constraints.copy(minHeight = 0))
-                val inset = head.height.toDp() + 4.dp
+                }.single().measure(constraints.copy(minWidth = headerWidth, maxWidth = headerWidth, minHeight = 0))
+                val inset = if (headerAtStart) 8.dp else head.height.toDp() + 4.dp
+                val start = if (headerAtStart) half.toDp() + inner else gutter
                 val body = subcompose("body") {
                     Box(
                         Modifier.fillMaxSize()
                             .then(if (source == null) Modifier else Modifier.hazeSource(source))
                             .notesBackdrop()
-                            .padding(horizontal = gutter),
+                            .padding(start = start, end = gutter),
                     ) { content(inset) }
                 }.single().measure(constraints)
                 layout(constraints.maxWidth, constraints.maxHeight) {

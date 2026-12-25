@@ -2,6 +2,7 @@ package com.notes.notes.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -17,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Language
@@ -39,6 +41,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected as isSelected
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.notes.notes.core.*
@@ -52,6 +55,7 @@ private enum class AccountForm { Password, Delete }
 fun AccountScreen(uiState: NotesUiState, viewModel: NotesAppViewModel, contentBottomPadding: Dp) {
     val strings = stringsFor(uiState.settings.language)
     val active = uiState.currentTab == AppTab.ACCOUNT
+    val landscape = isLandscapeWindow()
     val details = uiState.session.isLoggedIn && uiState.settingsSubPage == SettingsSubPage.ACCOUNT
     var form by rememberSaveable(details, uiState.session.username) { mutableStateOf<AccountForm?>(null) }
     val focus = LocalFocusManager.current
@@ -64,12 +68,11 @@ fun AccountScreen(uiState: NotesUiState, viewModel: NotesAppViewModel, contentBo
     val accountTitle = notesLabel("账户与安全", "Account & security")
     val title = when {
         !details -> strings.nav.account
+        landscape -> accountTitle
         form == AccountForm.Password -> strings.account.changePassword
         form == AccountForm.Delete -> strings.account.deleteAccount
         else -> accountTitle
     }
-    val overviewScroll = rememberScrollState()
-    val accountScroll = rememberScrollState()
     NotesPage(
         active = active,
         modifier = Modifier.imePadding(),
@@ -92,6 +95,24 @@ fun AccountScreen(uiState: NotesUiState, viewModel: NotesAppViewModel, contentBo
             }
         },
     ) { topInset ->
+        if (landscape) {
+            LandscapeSettings(
+                uiState, viewModel, strings, accountTitle, details, form,
+                topInset, contentBottomPadding,
+                switchPage = {
+                    focus.clearFocus()
+                    form = null
+                    if (details) viewModel.closeSettingsSubPage() else viewModel.openSettingsAccountPage()
+                },
+                selectForm = { next ->
+                    focus.clearFocus()
+                    form = if (form == next) null else next
+                },
+            )
+            return@NotesPage
+        }
+        val overviewScroll = rememberScrollState()
+        val accountScroll = rememberScrollState()
         val scroll = when {
             !details -> overviewScroll
             form == null -> accountScroll
@@ -120,32 +141,8 @@ private fun SettingsOverview(
     strings: AppStrings,
     accountTitle: String,
 ) {
-    val profile = @Composable {
-        if (state.session.isLoggedIn) {
-            MattePanel(onClick = model::openSettingsAccountPage) {
-                ProfileRow(state.session.username, accountTitle) { Chevron() }
-            }
-        } else AuthEntryCard(state.accountBusy, model, strings)
-    }
-    val language = @Composable {
-        PreferencePanel(Icons.Outlined.Language, strings.common.language) {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val options = @Composable { lang: AppLanguage, modifier: Modifier ->
-                    ChoiceRow(
-                        lang.label(strings), state.settings.language == lang,
-                        { model.setLanguage(lang) }, modifier,
-                    )
-                }
-                if (maxWidth / LocalDensity.current.fontScale >= 280.dp) {
-                    Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        AppLanguage.entries.forEach { options(it, Modifier.weight(1f)) }
-                    }
-                } else {
-                    Column(Modifier.selectableGroup()) { AppLanguage.entries.forEach { options(it, Modifier) } }
-                }
-            }
-        }
-    }
+    val profile = @Composable { SettingsProfile(state, model, strings, accountTitle, model::openSettingsAccountPage) }
+    val language = @Composable { LanguagePanel(state, strings, model) }
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         if (maxWidth >= 660.dp && LocalDensity.current.fontScale <= 1.25f) {
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -160,6 +157,96 @@ private fun SettingsOverview(
                 profile()
                 Appearance(state.settings.theme, strings, model)
                 language()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsProfile(
+    state: NotesUiState, model: NotesAppViewModel, strings: AppStrings, accountTitle: String,
+    switchPage: () -> Unit,
+) {
+    if (state.session.isLoggedIn) {
+        MattePanel(onClick = switchPage) {
+            ProfileRow(state.session.username, accountTitle) { Chevron() }
+        }
+    } else AuthEntryCard(state.accountBusy, model, strings)
+}
+
+@Composable
+private fun LanguagePanel(state: NotesUiState, strings: AppStrings, model: NotesAppViewModel) {
+    PreferencePanel(Icons.Outlined.Language, strings.common.language) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val options = @Composable { lang: AppLanguage, modifier: Modifier ->
+                ChoiceRow(
+                    lang.label(strings), state.settings.language == lang,
+                    { model.setLanguage(lang) }, modifier,
+                )
+            }
+            if (maxWidth / LocalDensity.current.fontScale >= 280.dp) {
+                Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    AppLanguage.entries.forEach { options(it, Modifier.weight(1f)) }
+                }
+            } else {
+                Column(Modifier.selectableGroup()) { AppLanguage.entries.forEach { options(it, Modifier) } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LandscapeSettings(
+    state: NotesUiState,
+    model: NotesAppViewModel,
+    strings: AppStrings,
+    accountTitle: String,
+    details: Boolean,
+    form: AccountForm?,
+    topInset: Dp,
+    bottomInset: Dp,
+    switchPage: () -> Unit,
+    selectForm: (AccountForm) -> Unit,
+) {
+    // Keep the same column widths and profile position when entering or leaving security.
+    val title = if (details) accountTitle else strings.nav.account
+    val profile = @Composable { SettingsProfile(state, model, strings, accountTitle, switchPage) }
+    val gap = Arrangement.spacedBy(14.dp)
+    Row(
+        Modifier.fillMaxSize().padding(top = topInset).semantics { paneTitle = title },
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+            // Leave a usable scrolling area when the IME or enlarged text reduces the height.
+            val pin = state.session.isLoggedIn && maxHeight >= 108.dp + 72.dp * LocalDensity.current.fontScale
+            Column(Modifier.fillMaxSize(), verticalArrangement = gap) {
+                if (pin) profile()
+                val leftScroll = key(details, state.session.username) { rememberScrollState() }
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(leftScroll)
+                        .padding(bottom = bottomInset + 12.dp),
+                    verticalArrangement = gap,
+                ) {
+                    if (!pin) profile()
+                    if (details) {
+                        SecurityLinks(strings, state.accountBusy, form, selectForm)
+                    } else {
+                        LanguagePanel(state, strings, model)
+                    }
+                }
+            }
+        }
+        // Changing the detail resets only its scroll and clears any previous password fields.
+        key(state.session.username, details, form) {
+            Column(
+                Modifier.weight(1.08f).fillMaxHeight().verticalScroll(rememberScrollState())
+                    .padding(bottom = bottomInset + 12.dp),
+            ) {
+                when {
+                    !details -> Appearance(state.settings.theme, strings, model)
+                    form == null -> SessionPanel(state, model, strings, showProfile = false)
+                    else -> SecurityForm(form == AccountForm.Delete, state.accountBusy, model, strings)
+                }
             }
         }
     }
@@ -287,11 +374,24 @@ private fun SecurityOverview(
     strings: AppStrings,
     open: (AccountForm) -> Unit,
 ) {
+    Column(Modifier.widthIn(max = 570.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        SessionPanel(state, model, strings, showProfile = true)
+        SecurityLinks(strings, state.accountBusy, null, open)
+    }
+}
+
+@Composable
+private fun SessionPanel(
+    state: NotesUiState,
+    model: NotesAppViewModel,
+    strings: AppStrings,
+    showProfile: Boolean,
+) {
     val a = strings.account
     val colors = MaterialTheme.colorScheme
     var confirmAll by remember { mutableStateOf(false) }
-    Column(Modifier.widthIn(max = 570.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        MattePanel {
+    MattePanel {
+        if (showProfile) {
             // Only the first row navigates. The nested logout action consumes its own clicks.
             val source = remember { MutableInteractionSource() }
             val back = notesLabel("返回设置", "Back to settings")
@@ -317,9 +417,11 @@ private fun SecurityOverview(
                     Text(a.logoutAllAction, style = MaterialTheme.typography.bodyMedium)
                 }
             }
+        } else {
+            SessionButton(Icons.AutoMirrored.Outlined.Logout, a.logoutButton, !state.accountBusy, model::logout)
+            SectionDivider(start = 16.dp)
+            SessionButton(Icons.Outlined.Devices, a.logoutAllAction, !state.accountBusy) { confirmAll = true }
         }
-        SecurityLink(Icons.Outlined.Lock, a.changePassword, !state.accountBusy) { open(AccountForm.Password) }
-        SecurityLink(Icons.Outlined.Delete, a.deleteAccount, !state.accountBusy, danger = true) { open(AccountForm.Delete) }
     }
     if (confirmAll) {
         LogoutDevicesSheet(
@@ -330,6 +432,18 @@ private fun SecurityOverview(
                 model.logoutAll()
             },
         )
+    }
+}
+
+@Composable
+private fun SessionButton(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().padding(4.dp),
+        shape = NotesGroupShape, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        IconTile(icon)
+        Spacer(Modifier.width(12.dp))
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
     }
 }
 
@@ -366,15 +480,27 @@ private fun LogoutDevicesSheet(strings: AppStrings, busy: Boolean, onDismiss: ()
 }
 
 @Composable
-private fun SecurityLink(icon: ImageVector, label: String, enabled: Boolean, danger: Boolean = false, open: () -> Unit) {
-    MattePanel(danger = danger, onClick = if (enabled) open else null) {
-        Row(
-            Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconTile(icon, if (danger) coralInk() else MaterialTheme.colorScheme.primary)
-            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            Chevron()
+private fun SecurityLinks(strings: AppStrings, busy: Boolean, selected: AccountForm?, open: (AccountForm) -> Unit) {
+    AccountForm.entries.forEach { item ->
+        val danger = item == AccountForm.Delete
+        val label = when (item) {
+            AccountForm.Password -> strings.account.changePassword
+            AccountForm.Delete -> strings.account.deleteAccount
+        }
+        val icon = if (danger) Icons.Outlined.Delete else Icons.Outlined.Lock
+        val tint = if (danger) coralInk() else MaterialTheme.colorScheme.primary
+        val outline = if (selected == item) {
+            Modifier.border(1.5.dp, tint, NotesGroupShape).semantics { isSelected = true }
+        } else Modifier
+        MattePanel(modifier = outline, danger = danger, onClick = if (busy) null else ({ open(item) })) {
+            Row(
+                Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconTile(icon, tint)
+                Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Chevron()
+            }
         }
     }
 }
