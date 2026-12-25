@@ -96,8 +96,6 @@ class PreviewRepository(
     suspend fun loadPreview(
         descriptor: FilePreviewDescriptor,
         fileName: String,
-        isDarkTheme: Boolean,
-        themePalette: ThemePalette,
         officePreviewHint: String,
         markdownLoadFailed: String,
         previewTruncated: String,
@@ -123,10 +121,6 @@ class PreviewRepository(
                             descriptor.url,
                         fileName =
                             fileName,
-                        isDarkTheme =
-                            isDarkTheme,
-                        themePalette =
-                            themePalette,
                         markdownLoadFailed =
                             markdownLoadFailed,
                         previewTruncated =
@@ -139,16 +133,10 @@ class PreviewRepository(
                             descriptor.url,
                         fileName =
                             fileName,
-                        isDarkTheme =
-                            isDarkTheme,
-                        themePalette =
-                            themePalette,
                         officePreviewHint =
                             officePreviewHint,
                         previewTruncated =
                             previewTruncated,
-                        previewTooLarge =
-                            previewTooLarge,
                     )
 
                 PreviewType.EXCEL ->
@@ -157,16 +145,10 @@ class PreviewRepository(
                             descriptor.url,
                         fileName =
                             fileName,
-                        isDarkTheme =
-                            isDarkTheme,
-                        themePalette =
-                            themePalette,
                         officePreviewHint =
                             officePreviewHint,
                         previewTruncated =
                             previewTruncated,
-                        previewTooLarge =
-                            previewTooLarge,
                     )
 
                 PreviewType.PPT ->
@@ -175,16 +157,10 @@ class PreviewRepository(
                             descriptor.url,
                         fileName =
                             fileName,
-                        isDarkTheme =
-                            isDarkTheme,
-                        themePalette =
-                            themePalette,
                         officePreviewHint =
                             officePreviewHint,
                         previewTruncated =
                             previewTruncated,
-                        previewTooLarge =
-                            previewTooLarge,
                     )
 
                 PreviewType.UNSUPPORTED ->
@@ -284,8 +260,6 @@ class PreviewRepository(
     private suspend fun loadMarkdownPreview(
         url: String,
         fileName: String,
-        isDarkTheme: Boolean,
-        themePalette: ThemePalette,
         markdownLoadFailed: String,
         previewTruncated: String,
     ): LoadedPreview {
@@ -354,10 +328,6 @@ class PreviewRepository(
                                         fileName,
                                     body =
                                         bodyHtml,
-                                    isDarkTheme =
-                                        isDarkTheme,
-                                    themePalette =
-                                        themePalette,
                                     style =
                                         HtmlPreviewStyle
                                             .MARKDOWN,
@@ -389,11 +359,8 @@ class PreviewRepository(
     private suspend fun loadWordPreview(
         url: String,
         fileName: String,
-        isDarkTheme: Boolean,
-        themePalette: ThemePalette,
         officePreviewHint: String,
         previewTruncated: String,
-        previewTooLarge: String,
     ): LoadedPreview {
         return loadCachedBinaryPreview(
             url =
@@ -417,16 +384,7 @@ class PreviewRepository(
 
                     parsingContext.ensureActive()
 
-                    oversizedOfficePreview(
-                        file =
-                            file,
-                        fileName =
-                            fileName,
-                        previewTooLarge =
-                            previewTooLarge,
-                    )?.let {
-                        return@withLock it
-                    }
+                    checkOfficeSize(file)
 
                     openWordDocument(
                         file
@@ -527,10 +485,6 @@ class PreviewRepository(
                                                     previewTruncated =
                                                         previewTruncated,
                                                 ),
-                                            isDarkTheme =
-                                                isDarkTheme,
-                                            themePalette =
-                                                themePalette,
                                             style =
                                                 HtmlPreviewStyle
                                                     .DOCUMENT,
@@ -553,11 +507,8 @@ class PreviewRepository(
     private suspend fun loadExcelPreview(
         url: String,
         fileName: String,
-        isDarkTheme: Boolean,
-        themePalette: ThemePalette,
         officePreviewHint: String,
         previewTruncated: String,
-        previewTooLarge: String,
     ): LoadedPreview {
         return loadCachedBinaryPreview(
             url =
@@ -576,16 +527,7 @@ class PreviewRepository(
 
                     parsingContext.ensureActive()
 
-                    oversizedOfficePreview(
-                        file =
-                            file,
-                        fileName =
-                            fileName,
-                        previewTooLarge =
-                            previewTooLarge,
-                    )?.let {
-                        return@withLock it
-                    }
+                    checkOfficeSize(file)
 
                     val formatter =
                         DataFormatter()
@@ -681,10 +623,6 @@ class PreviewRepository(
                                                         previewTruncated =
                                                             previewTruncated,
                                                     ),
-                                                isDarkTheme =
-                                                    isDarkTheme,
-                                                themePalette =
-                                                    themePalette,
                                                 style =
                                                     HtmlPreviewStyle
                                                         .DOCUMENT,
@@ -707,11 +645,8 @@ class PreviewRepository(
     private suspend fun loadPptPreview(
         url: String,
         fileName: String,
-        isDarkTheme: Boolean,
-        themePalette: ThemePalette,
         officePreviewHint: String,
         previewTruncated: String,
-        previewTooLarge: String,
     ): LoadedPreview {
         return loadCachedBinaryPreview(
             url =
@@ -730,16 +665,7 @@ class PreviewRepository(
 
                     parsingContext.ensureActive()
 
-                    oversizedOfficePreview(
-                        file =
-                            file,
-                        fileName =
-                            fileName,
-                        previewTooLarge =
-                            previewTooLarge,
-                    )?.let {
-                        return@withLock it
-                    }
+                    checkOfficeSize(file)
 
                     openSlideShow(
                         file
@@ -821,10 +747,6 @@ class PreviewRepository(
                                                     previewTruncated =
                                                         previewTruncated,
                                                 ),
-                                            isDarkTheme =
-                                                isDarkTheme,
-                                            themePalette =
-                                                themePalette,
                                             style =
                                                 HtmlPreviewStyle
                                                     .DOCUMENT,
@@ -892,36 +814,12 @@ class PreviewRepository(
         }
     }
 
-    private fun oversizedOfficePreview(
-        file: File,
-        fileName: String,
-        previewTooLarge: String,
-    ): LoadedPreview? {
-        if (
-            file.length() <=
-            MAX_OFFICE_PREVIEW_FILE_BYTES
-        ) {
-            return null
+    // Recheck after waiting for the Office parser. The outer size-limit handler supplies
+    // the localized error and the cache owner discards a rejected download.
+    private fun checkOfficeSize(file: File) {
+        if (file.length() > MAX_OFFICE_PREVIEW_FILE_BYTES) {
+            throw DownloadSizeLimitExceededException(MAX_OFFICE_PREVIEW_FILE_BYTES)
         }
-
-        return LoadedPreview(
-            content =
-                PreviewContent.Error(
-                    title =
-                        fileName,
-                    message =
-                        previewTooLarge,
-                ),
-            /*
-             * Keep the file in preview-cache for the lifetime of this
-             * preview. It is still removed when another preview replaces it,
-             * on session cleanup, or by the 24-hour stale-cache sweep.
-             */
-            cacheFiles =
-                listOf(
-                    file.absolutePath
-                ),
-        )
     }
 
     private fun renderParagraph(
@@ -1426,31 +1324,8 @@ class PreviewRepository(
     private fun wrapHtmlDocument(
         title: String,
         body: String,
-        isDarkTheme: Boolean,
-        themePalette: ThemePalette,
         style: HtmlPreviewStyle,
     ): String {
-        val colors =
-            when (style) {
-                HtmlPreviewStyle.MARKDOWN ->
-                    previewColors(
-                        isDarkTheme,
-                        themePalette,
-                    )
-
-                HtmlPreviewStyle.DOCUMENT ->
-                    previewColors(
-                        isDarkTheme = false,
-                        palette =
-                            themePalette,
-                    ).copy(
-                        background =
-                            "#FFFFFF",
-                        surface =
-                            "#FFFFFF",
-                    )
-            }
-
         val pageCss =
             when (style) {
                 HtmlPreviewStyle.MARKDOWN ->
@@ -1494,19 +1369,7 @@ class PreviewRepository(
                 <meta name="viewport" content="width=device-width, initial-scale=1" />
                 <title>${escapeHtml(title)}</title>
                 <style>
-                  :root {
-                    color-scheme: ${if (style == HtmlPreviewStyle.MARKDOWN && isDarkTheme) "dark" else "light"};
-                    --bg: ${colors.background};
-                    --bg-soft: ${colors.backgroundSoft};
-                    --surface: ${colors.surface};
-                    --surface-strong: ${colors.surfaceStrong};
-                    --text: ${colors.text};
-                    --heading: ${colors.heading};
-                    --muted: ${colors.textMuted};
-                    --accent: ${colors.accent};
-                    --border: ${colors.border};
-                    --shadow: ${colors.shadow};
-                  }
+                  :root { $READER_COLORS }
                   * { box-sizing: border-box; }
                   html, body {
                     margin: 0;
@@ -1648,6 +1511,9 @@ class PreviewRepository(
                 } catch (cancel: CancellationException) {
                     // The old preview may still need a valid file after a cancelled refresh.
                     throw cancel
+                } catch (oversized: DownloadSizeLimitExceededException) {
+                    file.delete()
+                    throw oversized
                 } catch (_: Exception) {
                     currentCoroutineContext().ensureActive()
                     file.delete()
@@ -1668,22 +1534,8 @@ class PreviewRepository(
         }
     }
 
-    private fun cacheFile(
-        url: String,
-        extension: String,
-    ): File =
-        File(
-            previewCacheDir(),
-            "${url.md5()}.$extension",
-        )
-
-    private fun previewCacheDir(): File =
-        File(
-            context.cacheDir,
-            "preview-cache",
-        ).apply {
-            mkdirs()
-        }
+    private fun cacheFile(url: String, extension: String): File =
+        File(PreviewCacheCleaner.previewCacheDir(context), "${url.md5()}.$extension")
 
     private fun normalizePreviewType(
         raw: String,
@@ -1713,73 +1565,6 @@ class PreviewRepository(
             else ->
                 PreviewType.UNSUPPORTED
         }
-
-    private fun previewColors(
-        isDarkTheme: Boolean,
-        palette: ThemePalette,
-    ): PreviewColors {
-        val accent =
-            when (palette) {
-                ThemePalette.BLUE ->
-                    "#4F9CFF"
-
-                ThemePalette.SAGE ->
-                    "#6E8A63"
-
-                ThemePalette.ALMOND ->
-                    "#B28B49"
-            }
-
-        return if (
-            isDarkTheme
-        ) {
-            PreviewColors(
-                background =
-                    "#0B1118",
-                backgroundSoft =
-                    "#111A24",
-                surface =
-                    "#101923",
-                surfaceStrong =
-                    "#16212C",
-                text =
-                    "#F4F8FC",
-                heading =
-                    "#FFFFFF",
-                textMuted =
-                    "#C1CDD8",
-                accent =
-                    accent,
-                border =
-                    "#233241",
-                shadow =
-                    "rgba(5, 10, 18, 0.35)",
-            )
-        } else {
-            PreviewColors(
-                background =
-                    "#EEF2F5",
-                backgroundSoft =
-                    "#F6F8FA",
-                surface =
-                    "#FFFFFF",
-                surfaceStrong =
-                    "#F6F9FB",
-                text =
-                    "#17212B",
-                heading =
-                    "#111A24",
-                textMuted =
-                    "#5F6E80",
-                accent =
-                    accent,
-                border =
-                    "#D6E1EC",
-                shadow =
-                    "rgba(23, 33, 43, 0.08)",
-            )
-        }
-    }
 
     /*
      * Avoid six complete String.replace() passes over potentially large
@@ -1928,19 +1713,6 @@ class PreviewRepository(
             builder.toString()
     }
 
-    private data class PreviewColors(
-        val background: String,
-        val backgroundSoft: String,
-        val surface: String,
-        val surfaceStrong: String,
-        val text: String,
-        val heading: String,
-        val textMuted: String,
-        val accent: String,
-        val border: String,
-        val shadow: String,
-    )
-
     private enum class PreviewType {
         PDF,
         MARKDOWN,
@@ -2030,3 +1802,34 @@ data class LoadedPreview(
     val cacheFiles: List<String> =
         emptyList(),
 )
+
+// Only this marker in the generated head is replaced. User content never supplies CSS.
+private const val READER_COLORS = "/*notes-reader-colors*/"
+
+internal fun PreviewContent.Html.renderHtml(dark: Boolean, palette: ThemePalette): String {
+    val markdown = style == HtmlPreviewStyle.MARKDOWN
+    val accent = when (palette) {
+        ThemePalette.BLUE -> "#4F9CFF"
+        ThemePalette.SAGE -> "#6E8A63"
+        ThemePalette.ALMOND -> "#B28B49"
+    }
+    val colors = if (markdown && dark) {
+        """
+        color-scheme: dark;
+        --bg: #0B1118; --bg-soft: #111A24; --surface: #101923; --surface-strong: #16212C;
+        --text: #F4F8FC; --heading: #FFFFFF; --muted: #C1CDD8;
+        --border: #233241; --shadow: rgba(5, 10, 18, 0.35);
+        """
+    } else {
+        """
+        color-scheme: light;
+        --bg: ${if (markdown) "#EEF2F5" else "#FFFFFF"}; --bg-soft: #F6F8FA;
+        --surface: #FFFFFF; --surface-strong: #F6F9FB;
+        --text: #17212B; --heading: #111A24; --muted: #5F6E80;
+        --border: #D6E1EC; --shadow: rgba(23, 33, 43, 0.08);
+        """
+    }
+    val marker = html.indexOf(READER_COLORS, startIndex = html.indexOf("<style>").coerceAtLeast(0))
+    if (marker < 0) return html
+    return html.replaceRange(marker, marker + READER_COLORS.length, "$colors --accent: $accent;")
+}

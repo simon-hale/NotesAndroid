@@ -398,23 +398,17 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
          */
         cancelReadingPreviewLoad()
 
-        _uiState.update {
-            it.copy(
-                reading =
-                    it.reading.copy(
-                        selectedFile =
-                            SelectedFile(
-                                id =
-                                    file.id,
-                                name =
-                                    file.name,
-                                type =
-                                    file.type,
-                            ),
-                        isRefreshing =
-                            false,
-                    )
-            )
+        val next = SelectedFile(file.id, file.name, file.type)
+        _uiState.update { state ->
+            val old = state.reading
+            // Different folders may contain identically named files. An error belongs to one ID.
+            val staleError = old.content is PreviewContent.Error && old.selectedFile?.id != next.id
+            state.copy(reading = old.copy(
+                selectedFile = next,
+                displayedFile = if (old.hasPreview) old.displayedFile else null,
+                content = if (staleError) PreviewContent.Empty else old.content,
+                isRefreshing = false,
+            ))
         }
 
         sendInfoMessage(
@@ -2805,7 +2799,7 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun downloadSelectedReadingFile() {
-        val targetFile = _uiState.value.reading.displayedFile ?: _uiState.value.reading.selectedFile
+        val targetFile = _uiState.value.reading.downloadTarget
         if (targetFile == null) {
             sendWarningMessage(strings().reading.selectFileFirst)
             return
@@ -3329,9 +3323,21 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun refreshReadingPreview(
-        isDarkTheme: Boolean,
-    ) {
+    private fun reportPreviewFailure(file: SelectedFile, message: String, notify: Boolean) {
+        // Keep an actual open document on screen. Otherwise show the error, never its file as open.
+        val keepPreview = _uiState.value.reading.hasPreview
+        _uiState.update { state ->
+            val current = state.reading
+            state.copy(reading = if (current.hasPreview) current.copy(isRefreshing = false)
+            else current.copy(
+                displayedFile = null, isRefreshing = false,
+                content = PreviewContent.Error(file.name, message), activeCacheFiles = emptyList(),
+            ))
+        }
+        if (notify || keepPreview) sendErrorMessage(message)
+    }
+
+    fun refreshReadingPreview() {
         if (
             _uiState.value
                 .reading
@@ -3457,13 +3463,6 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
                                         descriptor,
                                     fileName =
                                         selectedFile.name,
-                                    isDarkTheme =
-                                        isDarkTheme,
-                                    themePalette =
-                                        _uiState.value
-                                            .settings
-                                            .theme
-                                            .palette,
                                     officePreviewHint =
                                         strings.reading
                                             .officePreviewFallback,
@@ -3489,24 +3488,19 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
                             return@launch
                         }
 
+                        val content = loadedPreview.content
+                        if (content is PreviewContent.Error) {
+                            reportPreviewFailure(selectedFile, content.message, notify = false)
+                            return@launch
+                        }
                         _uiState.update { state ->
-                            state.copy(
-                                reading =
-                                    state.reading.copy(
-                                        selectedFile =
-                                            selectedFile,
-                                        displayedFile =
-                                            selectedFile,
-                                        isRefreshing =
-                                            false,
-                                        content =
-                                            loadedPreview
-                                                .content,
-                                        activeCacheFiles =
-                                            loadedPreview
-                                                .cacheFiles,
-                                    )
-                            )
+                            state.copy(reading = state.reading.copy(
+                                selectedFile = selectedFile,
+                                displayedFile = selectedFile,
+                                isRefreshing = false,
+                                content = content,
+                                activeCacheFiles = loadedPreview.cacheFiles,
+                            ))
                         }
 
                         cleanupPreviewCacheFiles(
@@ -3563,64 +3557,7 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
                                         .previewLoadFailed
                             }
 
-                        _uiState.update {
-                            val reading =
-                                it.reading
-
-                            it.copy(
-                                reading =
-                                    if (
-                                        reading
-                                            .displayedFile !=
-                                        null &&
-                                        reading.content !is
-                                                PreviewContent.Empty
-                                    ) {
-                                        reading.copy(
-                                            isRefreshing =
-                                                false
-                                        )
-                                    } else {
-                                        reading.copy(
-                                            isRefreshing =
-                                                false,
-                                            content =
-                                                PreviewContent
-                                                    .Error(
-                                                        selectedFile
-                                                            .name,
-                                                        message,
-                                                    ),
-                                        )
-                                    }
-                            )
-                        }
-
-                        if (
-                            readingBeforeRefresh
-                                .displayedFile ==
-                            null ||
-                            readingBeforeRefresh
-                                .content is
-                                    PreviewContent.Empty
-                        ) {
-                            _uiState.update {
-                                it.copy(
-                                    reading =
-                                        it.reading
-                                            .copy(
-                                                displayedFile =
-                                                    null,
-                                                activeCacheFiles =
-                                                    emptyList(),
-                                            )
-                                )
-                            }
-                        }
-
-                        sendErrorMessage(
-                            message
-                        )
+                        reportPreviewFailure(selectedFile, message, notify = true)
                     }
                 } finally {
                     /*

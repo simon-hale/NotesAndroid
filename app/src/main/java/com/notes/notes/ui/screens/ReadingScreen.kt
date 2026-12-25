@@ -37,13 +37,13 @@ fun ReadingScreen(uiState: NotesUiState, viewModel: NotesAppViewModel, contentBo
     val selected = reading.selectedFile
     val displayed = reading.displayedFile
     val content = reading.content
-    val loaded = content is PreviewContent.Html || content is PreviewContent.Pdf
+    val loaded = content is PreviewContent.Document
     val pending = loaded && selected != null && selected.id != displayed?.id
     val loggedIn = uiState.session.isLoggedIn
     val dark = uiState.settings.theme.mode.resolveIsDark(isSystemInDarkTheme())
     val active = uiState.currentTab == AppTab.READING
     val browse = { viewModel.setCurrentTab(AppTab.DISK) }
-    val refresh = { viewModel.refreshReadingPreview(dark) }
+    val refresh = viewModel::refreshReadingPreview
     // The download action always targets the displayed file first. Keep that name in the header.
     NotesPage(
         active = active,
@@ -54,7 +54,7 @@ fun ReadingScreen(uiState: NotesUiState, viewModel: NotesAppViewModel, contentBo
                 subtitle = if (loggedIn && loaded) displayed?.name else null,
                 scrollableSubtitle = true,
             ) {
-                if (loggedIn && (displayed != null || selected != null)) {
+                if (loggedIn && reading.downloadTarget != null) {
                     ActionChip(Icons.Outlined.Download, viewModel::downloadSelectedReadingFile, strings.common.download)
                 }
                 if (loggedIn && loaded && !pending && selected != null && !reading.isRefreshing) {
@@ -101,7 +101,8 @@ fun ReadingScreen(uiState: NotesUiState, viewModel: NotesAppViewModel, contentBo
                     Box(Modifier.fillMaxWidth().weight(1f).clip(NotesGroupShape).background(paper)) {
                         when (content) {
                             is PreviewContent.Html -> HtmlPreviewView(
-                                html = content.html, active = active, modifier = Modifier.fillMaxSize(),
+                                document = content, dark = dark, palette = uiState.settings.theme.palette,
+                                active = active, modifier = Modifier.fillMaxSize(),
                             )
                             is PreviewContent.Pdf -> PdfPreviewView(
                                 filePath = content.filePath, pageCount = content.pageCount, modifier = Modifier.fillMaxSize(),
@@ -114,8 +115,8 @@ fun ReadingScreen(uiState: NotesUiState, viewModel: NotesAppViewModel, contentBo
                     notesLabel("支持 PDF、Markdown、Word、Excel 和 PPT", "PDF, Markdown, Word, Excel and PPT"),
                     action = notesLabel("去云盘选文件", "Choose from Disk"), onAction = browse,
                 )
-                content is PreviewContent.Error && content.title == selected.name -> PreviewStatus(
-                    Icons.Outlined.ErrorOutline, content.title, content.message,
+                content is PreviewContent.Error -> PreviewStatus(
+                    Icons.Outlined.ErrorOutline, selected.name, content.message,
                     action = strings.common.retry, onAction = refresh,
                 )
                 else -> PreviewStatus(

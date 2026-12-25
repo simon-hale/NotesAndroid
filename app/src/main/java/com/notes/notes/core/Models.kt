@@ -162,17 +162,18 @@ data class DiskScreenState(
 @Immutable
 sealed interface PreviewContent {
     data object Empty : PreviewContent
+    sealed interface Document : PreviewContent
     data class Html(
         val title: String,
         val html: String,
         val style: HtmlPreviewStyle,
-    ) : PreviewContent
+    ) : Document
 
     data class Pdf(
         val title: String,
         val filePath: String,
         val pageCount: Int,
-    ) : PreviewContent
+    ) : Document
 
     data class Error(
         val title: String,
@@ -206,7 +207,13 @@ data class ReadingScreenState(
     val isBottomBarVisible: Boolean = true,
     val content: PreviewContent = PreviewContent.Empty,
     val activeCacheFiles: List<String> = emptyList(),
-)
+) {
+    val hasPreview: Boolean get() = content is PreviewContent.Document
+
+    // A failed preview is never a download target. A valid preview stays active until replaced.
+    val downloadTarget: SelectedFile?
+        get() = if (hasPreview) displayedFile ?: selectedFile else selectedFile
+}
 
 @Immutable
 data class NotesUiState(

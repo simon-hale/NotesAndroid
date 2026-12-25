@@ -54,6 +54,10 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.notes.notes.core.HtmlPreviewStyle
+import com.notes.notes.core.PreviewContent
+import com.notes.notes.core.ThemePalette
+import com.notes.notes.data.renderHtml
 import com.notes.notes.ui.theme.LocalNotesExtraColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -65,12 +69,42 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlin.math.abs
 
+// A theme-only update reloads the local HTML, never the preview endpoint. Restore the
+// previous scroll offset only for the same document and the most recent completed load.
+private class ReaderClient : WebViewClient() {
+    private var source: String? = null
+    private var restore: android.graphics.Point? = null
+
+    fun display(view: WebView, template: String, html: String) {
+        if (view.tag == html) return
+        restore = if (source === template) restore ?: android.graphics.Point(view.scrollX, view.scrollY) else null
+        source = template
+        view.tag = html
+        view.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
+    }
+
+    override fun onPageFinished(view: WebView, url: String?) {
+        val position = restore ?: return
+        val page = view.tag
+        view.post {
+            if (view.tag === page && page != null && restore === position) {
+                view.scrollTo(position.x, position.y)
+                restore = null
+            }
+        }
+    }
+}
+
 @Composable
 fun HtmlPreviewView(
-    html: String,
+    document: PreviewContent.Html,
+    dark: Boolean,
+    palette: ThemePalette,
     active: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val darkPaper = dark && document.style == HtmlPreviewStyle.MARKDOWN
+    val html = remember(document, darkPaper, palette) { document.renderHtml(darkPaper, palette) }
     AndroidView(
         modifier = modifier,
 
@@ -104,8 +138,7 @@ fun HtmlPreviewView(
                 webChromeClient =
                     WebChromeClient()
 
-                webViewClient =
-                    WebViewClient()
+                webViewClient = ReaderClient()
             }
         },
 
@@ -120,20 +153,7 @@ fun HtmlPreviewView(
                 webView.onPause()
             }
 
-            if (
-                webView.tag != html
-            ) {
-                webView.tag =
-                    html
-
-                webView.loadDataWithBaseURL(
-                    null,
-                    html,
-                    "text/html",
-                    "utf-8",
-                    null,
-                )
-            }
+            (webView.webViewClient as ReaderClient).display(webView, document.html, html)
         },
 
         onRelease = { webView ->

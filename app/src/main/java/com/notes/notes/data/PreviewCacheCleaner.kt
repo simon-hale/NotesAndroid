@@ -35,7 +35,7 @@ object PreviewCacheCleaner {
             .forEach(File::delete)
     }
 
-    private fun previewCacheDir(context: Context): File {
+    internal fun previewCacheDir(context: Context): File {
         return File(context.cacheDir, PREVIEW_CACHE_DIR).apply { mkdirs() }
     }
 }
