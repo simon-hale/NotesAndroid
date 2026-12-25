@@ -103,6 +103,7 @@ data class DownloadedFileEntry(
     val mimeType: String,
     val sizeBytes: Long,
     val contentUri: String,
+    val generationModified: Long,
 )
 
 @Immutable

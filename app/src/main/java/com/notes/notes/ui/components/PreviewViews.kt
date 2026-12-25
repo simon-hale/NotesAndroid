@@ -24,13 +24,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -38,7 +39,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -154,6 +155,32 @@ fun PdfPreviewView(
     pageCount: Int,
     modifier: Modifier = Modifier,
 ) {
+    // A different document must never reuse the previous renderer or its scroll anchor.
+    key(filePath) { PdfPages(filePath, pageCount, modifier) }
+}
+
+// The measured document and its temporary transform travel together. A layer belonging to
+// the old width keeps its last pinch transform until the new width and offsets are placed.
+private class PdfLayout(
+    val zoom: Float = MIN_PDF_ZOOM,
+    scrollX: Int = 0,
+    var pendingPage: Int? = null,
+    val pageOffset: Int = 0,
+) {
+    val horizontal = ScrollState(scrollX)
+    var scale by mutableFloatStateOf(1f)
+    var dx by mutableFloatStateOf(0f)
+    var dy by mutableFloatStateOf(0f)
+
+    fun resetPreview() {
+        scale = 1f
+        dx = 0f
+        dy = 0f
+    }
+}
+
+@Composable
+private fun PdfPages(filePath: String, pageCount: Int, modifier: Modifier) {
     val holder =
         produceState<PdfRendererHolder?>(
             initialValue = null,
@@ -230,320 +257,27 @@ fun PdfPreviewView(
     val listState =
         rememberLazyListState()
 
-    val horizontalScrollState =
-        rememberScrollState()
-
-    var viewportWidthPx by
-    remember(
-        filePath
-    ) {
-        mutableIntStateOf(
-            0
-        )
-    }
-
-    /*
-     * This is the real PDF layout zoom.
-     *
-     * IMPORTANT:
-     * It does NOT change while a pinch is active.
-     *
-     * LazyColumn therefore keeps exactly the same measured page geometry for
-     * the whole gesture. The final zoom is committed once when all fingers
-     * are released.
-     */
-    var committedZoom by
-    remember(
-        filePath
-    ) {
-        mutableFloatStateOf(
-            MIN_PDF_ZOOM
-        )
-    }
-
-    /*
-     * Actual PdfRenderer resolution.
-     *
-     * It follows committedZoom only after the usual settle delay. It remains
-     * capped at MAX_PDF_RASTER_SCALE independently of the 3x visual layout.
-     */
-    var renderScale by
-    remember(
-        filePath
-    ) {
-        mutableFloatStateOf(
-            MIN_PDF_ZOOM
-        )
-    }
-
-    var isPinching by
-    remember(
-        filePath
-    ) {
-        mutableStateOf(
-            false
-        )
-    }
-
-    /*
-     * Temporary draw-only transform used during an active pinch.
-     *
-     * graphicsLayer does not participate in layout measurement, which is the
-     * important difference from the previous implementation.
-     */
-    var gestureScale by
-    remember(
-        filePath
-    ) {
-        mutableFloatStateOf(
-            1f
-        )
-    }
-
-    var gestureTranslationX by
-    remember(
-        filePath
-    ) {
-        mutableFloatStateOf(
-            0f
-        )
-    }
-
-    var gestureTranslationY by
-    remember(
-        filePath
-    ) {
-        mutableFloatStateOf(
-            0f
-        )
-    }
-
-    /*
-     * Final horizontal scroll requested by the most recently committed pinch.
-     *
-     * ScrollState.maxValue updates only after committedZoom has reached layout,
-     * so retain the logical target independently until the new range exists.
-     */
-    var requestedHorizontalScrollPx by
-    remember(
-        filePath
-    ) {
-        mutableFloatStateOf(
-            0f
-        )
-    }
-
-    /*
-     * Final vertical page anchor used for the one real layout transition at
-     * gesture end.
-     */
-    var pendingVerticalAnchorIndex by
-    remember(
-        filePath
-    ) {
-        mutableIntStateOf(
-            -1
-        )
-    }
-
-    var pendingVerticalScrollOffsetPx by
-    remember(
-        filePath
-    ) {
-        mutableIntStateOf(
-            0
-        )
-    }
-
-    /*
-     * Guarantees that every completed pinch receives one final correction,
-     * even when it happens to end on the same page/zoom as the previous one.
-     */
-    var commitSequence by
-    remember(
-        filePath
-    ) {
-        mutableIntStateOf(
-            0
-        )
-    }
-
-    /*
-     * A new document always starts fit-to-width at page 1.
-     */
-    LaunchedEffect(
-        filePath
-    ) {
-        isPinching =
-            false
-
-        committedZoom =
-            MIN_PDF_ZOOM
-
-        renderScale =
-            MIN_PDF_ZOOM
-
-        gestureScale =
-            1f
-
-        gestureTranslationX =
-            0f
-
-        gestureTranslationY =
-            0f
-
-        requestedHorizontalScrollPx =
-            0f
-
-        pendingVerticalAnchorIndex =
-            -1
-
-        pendingVerticalScrollOffsetPx =
-            0
-
-        commitSequence =
-            0
-
-        horizontalScrollState
-            .scrollTo(
-                0
-            )
-
-        if (
-            pageCount > 0
-        ) {
-            listState.scrollToItem(
-                0
-            )
+    var layout by remember { mutableStateOf(PdfLayout()) }
+    val frame = layout
+    // A pointer event can trigger a remeasure before the new width is composed. Apply the
+    // anchor only after that width has been committed, before the new tree is measured.
+    if (frame.pendingPage != null) {
+        SideEffect {
+            frame.pendingPage?.let { page ->
+                listState.requestScrollToItem(page, frame.pageOffset)
+                frame.pendingPage = null
+            }
         }
     }
+    var viewportWidthPx by remember { mutableIntStateOf(0) }
+    var renderScale by remember { mutableFloatStateOf(MIN_PDF_ZOOM) }
+    var isPinching by remember { mutableStateOf(false) }
 
-    /*
-     * Expensive native rasterization starts only after the committed layout
-     * zoom has settled.
-     *
-     * Since committedZoom never changes inside the active gesture, rapid
-     * pinching can no longer repeatedly restart page rendering.
-     */
-    LaunchedEffect(
-        committedZoom
-    ) {
-        delay(
-            PDF_RENDER_SETTLE_MILLIS
-        )
-
-        renderScale =
-            quantizePdfRenderScale(
-                committedZoom
-            )
-    }
-
-    /*
-     * The horizontal scroll range changes only after committedZoom has been
-     * measured. Re-run whenever that range changes and converge on the final
-     * logical target.
-     */
-    val horizontalMaxScrollPx =
-        horizontalScrollState
-            .maxValue
-
-    LaunchedEffect(
-        filePath,
-        committedZoom,
-        horizontalMaxScrollPx,
-        isPinching,
-    ) {
-        if (
-            isPinching
-        ) {
-            return@LaunchedEffect
-        }
-
-        val target =
-            requestedHorizontalScrollPx
-                .roundToInt()
-                .coerceIn(
-                    0,
-                    horizontalMaxScrollPx,
-                )
-
-        if (
-            horizontalScrollState.value !=
-            target
-        ) {
-            horizontalScrollState
-                .scrollTo(
-                    target
-                )
-        }
-    }
-
-    /*
-     * requestScrollToItem() performs the layout-time anchor request when the
-     * gesture ends.
-     *
-     * Once the new committed zoom has actually reached measurement, perform
-     * one final exact scroll. No vertical correction is performed per pinch
-     * frame anymore.
-     */
-    LaunchedEffect(
-        filePath,
-        commitSequence,
-    ) {
-        if (
-            commitSequence <=
-            0
-        ) {
-            return@LaunchedEffect
-        }
-
-        val anchorIndex =
-            pendingVerticalAnchorIndex
-
-        if (
-            anchorIndex !in
-            0 until pageCount
-        ) {
-            return@LaunchedEffect
-        }
-
-        withFrameNanos {
-            // Allow committedZoom to participate in one real measurement pass.
-        }
-
-        listState.scrollToItem(
-            index =
-                anchorIndex,
-            scrollOffset =
-                pendingVerticalScrollOffsetPx,
-        )
-
-        pendingVerticalAnchorIndex =
-            -1
-    }
-
-    /*
-     * Fit-to-width never has horizontal overflow.
-     */
-    LaunchedEffect(
-        committedZoom <=
-                MIN_PDF_ZOOM +
-                PDF_ZOOM_EPSILON,
-        isPinching,
-    ) {
-        if (
-            !isPinching &&
-            committedZoom <=
-            MIN_PDF_ZOOM +
-            PDF_ZOOM_EPSILON
-        ) {
-            requestedHorizontalScrollPx =
-                0f
-
-            horizontalScrollState
-                .scrollTo(
-                    0
-                )
+    // Only raster quality is delayed. Keep the previous bitmap visible in the meantime.
+    LaunchedEffect(frame.zoom, isPinching) {
+        if (!isPinching) {
+            delay(PDF_RENDER_SETTLE_MILLIS)
+            renderScale = quantizePdfRenderScale(frame.zoom)
         }
     }
 
@@ -581,13 +315,9 @@ fun PdfPreviewView(
                              * intermediate LazyColumn remeasure because there
                              * are no intermediate remeasures anymore.
                              */
-                            var gestureBaseZoom =
-                                committedZoom
-
-                            var gestureBaseHorizontalScroll =
-                                horizontalScrollState
-                                    .value
-                                    .toFloat()
+                            val base = layout
+                            val gestureBaseZoom = base.zoom
+                            var gestureBaseHorizontalScroll = base.horizontal.value.toFloat()
 
                             var gestureBaseCentroidX =
                                 0f
@@ -611,12 +341,6 @@ fun PdfPreviewView(
 
                             var gestureScaleValue =
                                 1f
-
-                            var lastCentroidX =
-                                0f
-
-                            var lastCentroidY =
-                                0f
 
                             /*
                              * Once a third pointer participates, freeze this
@@ -785,13 +509,7 @@ fun PdfPreviewView(
                                                     gestureBaseReady =
                                                         true
 
-                                                    gestureBaseZoom =
-                                                        committedZoom
-
-                                                    gestureBaseHorizontalScroll =
-                                                        horizontalScrollState
-                                                            .value
-                                                            .toFloat()
+                                                    gestureBaseHorizontalScroll = base.horizontal.value.toFloat()
 
                                                     gestureBaseCentroidX =
                                                         previousCentroid.x
@@ -823,12 +541,6 @@ fun PdfPreviewView(
 
                                                     gestureScaleValue =
                                                         1f
-
-                                                    lastCentroidX =
-                                                        previousCentroid.x
-
-                                                    lastCentroidY =
-                                                        previousCentroid.y
                                                 }
                                             }
 
@@ -861,44 +573,26 @@ fun PdfPreviewView(
                                                             maxGestureScale,
                                                         )
 
-                                                lastCentroidX =
-                                                    currentCentroid.x
-
-                                                lastCentroidY =
-                                                    currentCentroid.y
-
-                                                /*
-                                                 * The graphics layer belongs
-                                                 * to the full-width LazyColumn
-                                                 * child of horizontalScroll.
-                                                 *
-                                                 * Its local horizontal origin
-                                                 * is therefore displaced by the
-                                                 * real horizontal scroll value,
-                                                 * which must be included when
-                                                 * keeping the centroid fixed.
-                                                 */
-                                                gestureTranslationX =
-                                                    currentCentroid.x +
-                                                            gestureBaseHorizontalScroll -
-                                                            (
-                                                                    gestureBaseCentroidX +
-                                                                            gestureBaseHorizontalScroll
-                                                                    ) *
-                                                            gestureScaleValue
-
-                                                /*
-                                                 * Vertically the LazyColumn
-                                                 * layer itself remains at y=0;
-                                                 * scrolling occurs inside it.
-                                                 */
-                                                gestureTranslationY =
-                                                    currentCentroid.y -
-                                                            gestureBaseCentroidY *
-                                                            gestureScaleValue
-
-                                                gestureScale =
-                                                    gestureScaleValue
+                                                // Clamp during the gesture using the same bounds as the final
+                                                // measurement, so lifting the fingers cannot expose an empty strip.
+                                                val maxX = (viewportWidthPx * (gestureBaseZoom * gestureScaleValue - 1f))
+                                                    .coerceAtLeast(0f)
+                                                val x = ((gestureBaseHorizontalScroll + gestureBaseCentroidX) *
+                                                        gestureScaleValue - currentCentroid.x).coerceIn(0f, maxX)
+                                                base.dx = gestureBaseHorizontalScroll - x
+                                                var dy = currentCentroid.y - gestureBaseCentroidY * gestureScaleValue
+                                                val info = listState.layoutInfo
+                                                val first = info.visibleItemsInfo.firstOrNull()
+                                                val last = info.visibleItemsInfo.lastOrNull()
+                                                if (last != null && last.index == pageCount - 1) {
+                                                    dy = maxOf(dy, info.viewportEndOffset -
+                                                            (last.offset + last.size) * gestureScaleValue)
+                                                }
+                                                if (first != null && first.index == 0) {
+                                                    dy = minOf(dy, -first.offset * gestureScaleValue)
+                                                }
+                                                base.dy = dy
+                                                base.scale = gestureScaleValue
                                             }
                                         }
                                     }
@@ -971,124 +665,23 @@ fun PdfPreviewView(
                                 val requestedVerticalOffset =
                                     (
                                             scaledAnchorLocalY -
-                                                    lastCentroidY
+                                                    (gestureBaseCentroidY * finalScaleFromBase + base.dy)
                                             )
                                         .roundToInt()
 
-                                val maxHorizontalScroll =
-                                    (
-                                            viewportWidthPx
-                                                .toFloat() *
-                                                    (
-                                                            finalZoom -
-                                                                    MIN_PDF_ZOOM
-                                                            )
-                                            )
-                                        .coerceAtLeast(
-                                            0f
-                                        )
-
-                                val targetHorizontalScroll =
-                                    (
-                                            (
-                                                    gestureBaseHorizontalScroll +
-                                                            gestureBaseCentroidX
-                                                    ) *
-                                                    finalScaleFromBase -
-                                                    lastCentroidX
-                                            )
-                                        .coerceIn(
-                                            0f,
-                                            maxHorizontalScroll,
-                                        )
-
-                                pendingVerticalAnchorIndex =
-                                    gestureAnchorIndex
-
-                                pendingVerticalScrollOffsetPx =
-                                    requestedVerticalOffset
-
-                                requestedHorizontalScrollPx =
-                                    targetHorizontalScroll
-
-                                /*
-                                 * Tell LazyColumn which page must survive the
-                                 * one real zoom-induced remeasure.
-                                 */
-                                listState
-                                    .requestScrollToItem(
-                                        index =
-                                            gestureAnchorIndex,
-                                        scrollOffset =
-                                            requestedVerticalOffset,
-                                    )
-
-                                /*
-                                 * Move as far horizontally as the old range
-                                 * allows. If zooming in requires a larger
-                                 * range, the LaunchedEffect above completes
-                                 * the correction after remeasure.
-                                 */
-                                val horizontalDelta =
-                                    targetHorizontalScroll -
-                                            horizontalScrollState
-                                                .value
-                                                .toFloat()
-
-                                if (
-                                    horizontalDelta !=
-                                    0f
-                                ) {
-                                    horizontalScrollState
-                                        .dispatchRawDelta(
-                                            horizontalDelta
-                                        )
-                                }
-
-                                /*
-                                 * These writes are observed together by the
-                                 * next Compose frame:
-                                 *
-                                 * visual transform -> identity
-                                 * committed layout -> final zoom
-                                 *
-                                 * so there is no deliberate intermediate
-                                 * frame that double-applies the scale.
-                                 */
-                                committedZoom =
-                                    finalZoom
-
-                                commitSequence +=
-                                    1
+                                // A new ScrollState starts at the correct pixel even when the previous
+                                // document width could not scroll that far. Its first measure sets the
+                                // new bounds. Do not reset the old layer or correct either axis next frame.
+                                val scrollX = (gestureBaseHorizontalScroll - base.dx).roundToInt().coerceAtLeast(0)
+                                layout = PdfLayout(
+                                    finalZoom, scrollX, gestureAnchorIndex, requestedVerticalOffset,
+                                )
                             }
-
-                            gestureScale =
-                                1f
-
-                            gestureTranslationX =
-                                0f
-
-                            gestureTranslationY =
-                                0f
-
-                            isPinching =
-                                false
+                            isPinching = false
                         }
                     } finally {
-                        /*
-                         * Covers document replacement and composition disposal.
-                         */
-                        gestureScale =
-                            1f
-
-                        gestureTranslationX =
-                            0f
-
-                        gestureTranslationY =
-                            0f
-
-                        isPinching =
-                            false
+                        layout.resetPreview()
+                        isPinching = false
                     }
                 },
     ) {
@@ -1106,22 +699,7 @@ fun PdfPreviewView(
             return@Box
         }
 
-        /*
-         * Only committedZoom participates in layout.
-         *
-         * gestureScale is deliberately absent from this calculation.
-         */
-        val contentWidth =
-            with(
-                density
-            ) {
-                (
-                        viewportWidthPx
-                            .toFloat() *
-                                committedZoom
-                        )
-                    .toDp()
-            }
+        val contentWidth = with(density) { (viewportWidthPx * frame.zoom).toDp() }
 
         val targetWidthPx =
             (
@@ -1135,55 +713,20 @@ fun PdfPreviewView(
                 )
 
         Box(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .horizontalScroll(
-                        state =
-                            horizontalScrollState,
-                        enabled =
-                            committedZoom >
-                                    MIN_PDF_ZOOM +
-                                    PDF_ZOOM_EPSILON,
-                    ),
+            modifier = Modifier.fillMaxSize()
+                .horizontalScroll(
+                    state = frame.horizontal,
+                    enabled = frame.zoom > MIN_PDF_ZOOM + PDF_ZOOM_EPSILON,
+                ),
         ) {
-            /*
-             * This wrapper is the only object transformed during pinch.
-             *
-             * Its measured width/height remain completely unchanged; only its
-             * draw layer is scaled/translated.
-             */
             Box(
-                modifier =
-                    Modifier
-                        .width(
-                            contentWidth
-                        )
-                        .fillMaxHeight()
-                        .graphicsLayer {
-                            transformOrigin =
-                                TransformOrigin(
-                                    pivotFractionX =
-                                        0f,
-                                    pivotFractionY =
-                                        0f,
-                                )
-
-                            scaleX =
-                                gestureScale
-
-                            scaleY =
-                                gestureScale
-
-                            translationX =
-                                gestureTranslationX
-
-                            translationY =
-                                gestureTranslationY
-
-                            clip =
-                                false
-                        },
+                Modifier.width(contentWidth).fillMaxHeight().graphicsLayer {
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    scaleX = frame.scale
+                    scaleY = frame.scale
+                    translationX = frame.dx
+                    translationY = frame.dy
+                },
             ) {
                 LazyColumn(
                     state =
@@ -1214,34 +757,14 @@ fun PdfPreviewView(
                          * cached resolution is used temporarily while a sharper
                          * page is produced in the background.
                          */
-                        val bitmap =
-                            produceState<Bitmap?>(
-                                initialValue =
-                                    holder.findCachedBitmap(
-                                        pageIndex =
-                                            pageIndex,
-                                        targetWidthPx =
-                                            targetWidthPx,
-                                    ),
-                                key1 =
-                                    filePath,
-                                key2 =
-                                    pageIndex,
-                                key3 =
-                                    targetWidthPx,
-                            ) {
-                                value =
-                                    withContext(
-                                        Dispatchers.Default
-                                    ) {
-                                        holder.render(
-                                            pageIndex =
-                                                pageIndex,
-                                            targetWidthPx =
-                                                targetWidthPx,
-                                        )
-                                    }
-                            }.value
+                        val bitmap = produceState<Bitmap?>(
+                            holder.findCachedBitmap(pageIndex, targetWidthPx), holder, pageIndex, targetWidthPx,
+                        ) {
+                            val next = withContext(Dispatchers.Default) {
+                                holder.render(pageIndex, targetWidthPx)
+                            }
+                            if (next != null) value = next
+                        }.value
 
                         /*
                          * The page container itself always reserves a PDF-like
@@ -1374,7 +897,7 @@ private class PdfRendererHolder(
      * cost even for a large document.
      */
     private val pageAspectRatios =
-        mutableMapOf<Int, Float>()
+        java.util.concurrent.ConcurrentHashMap<Int, Float>()
             .apply {
                 if (
                     renderer.pageCount >
@@ -1422,7 +945,6 @@ private class PdfRendererHolder(
      * Returns the exact page ratio once known, otherwise the first page's real
      * ratio as a stable placeholder.
      */
-    @Synchronized
     fun pageAspectRatio(
         pageIndex: Int,
     ): Float {
@@ -1441,7 +963,6 @@ private class PdfRendererHolder(
      * snapshot() does not keep extra cache ownership: it is only used to find
      * an already-LRU-managed Bitmap.
      */
-    @Synchronized
     fun findCachedBitmap(
         pageIndex: Int,
         targetWidthPx: Int,

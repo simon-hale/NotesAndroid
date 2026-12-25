@@ -1608,92 +1608,25 @@ class PreviewRepository(
         """.trimIndent()
     }
 
-    suspend fun deleteCacheFiles(
-        paths: Collection<String>,
-    ) {
-        if (
-            paths.isEmpty()
-        ) {
-            return
-        }
+    // Serialize only matching cache slots. A cancelled preview may still be unwinding
+    // while the next request opens the same URL. Avoid an unbounded per-URL lock map.
+    private val cacheLocks = Array(16) { Mutex() }
 
-        withContext(
-            ioDispatcher
-        ) {
-            PreviewCacheCleaner
-                .deleteFiles(
-                    context,
-                    paths,
-                )
+    private fun cacheLock(file: File) = cacheLocks[(file.name.hashCode() ushr 1) % cacheLocks.size]
+
+    suspend fun deleteCacheFiles(paths: Collection<String>) {
+        if (paths.isEmpty()) return
+        withContext(ioDispatcher) {
+            for (path in paths.distinct()) {
+                cacheLock(File(path)).withLock {
+                    PreviewCacheCleaner.deleteFiles(context, listOf(path))
+                }
+            }
         }
     }
 
     suspend fun clearAllPreviewCache() {
-        withContext(
-            ioDispatcher
-        ) {
-            PreviewCacheCleaner
-                .clearAll(
-                    context
-                )
-        }
-    }
-
-    private suspend fun ensureCachedDownload(
-        url: String,
-        destination: File,
-        forceDownload: Boolean = false,
-        maxDownloadBytes: Long? = null,
-    ) {
-        val cachedLength =
-            withContext(
-                ioDispatcher
-            ) {
-                if (
-                    destination.exists()
-                ) {
-                    destination.length()
-                } else {
-                    0L
-                }
-            }
-
-        if (
-            !forceDownload &&
-            cachedLength > 0L
-        ) {
-            /*
-             * An oversized file may have been cached by an older app version
-             * that had no preview-download limit. Do not parse or retain it.
-             */
-            if (
-                maxDownloadBytes != null &&
-                cachedLength >
-                maxDownloadBytes
-            ) {
-                withContext(
-                    ioDispatcher
-                ) {
-                    destination.delete()
-                }
-
-                throw DownloadSizeLimitExceededException(
-                    maxDownloadBytes
-                )
-            }
-
-            return
-        }
-
-        backendService
-            .downloadToFile(
-                url =
-                    url,
-                destination =
-                    destination,
-                maxBytes =
-                    maxDownloadBytes,
-            )
+        withContext(ioDispatcher) { PreviewCacheCleaner.clearAll(context) }
     }
 
     private suspend fun <T> loadCachedBinaryPreview(
@@ -1701,83 +1634,37 @@ class PreviewRepository(
         extension: String,
         maxDownloadBytes: Long? = null,
         parser: suspend (File) -> T,
-    ): T {
-        val cacheState =
-            withContext(
-                ioDispatcher
-            ) {
-                val file =
-                    cacheFile(
-                        url,
-                        extension,
-                    )
-
-                CachedFileState(
-                    file =
-                        file,
-                    existed =
-                        file.exists() &&
-                                file.length() >
-                                0L,
-                )
+    ): T = withContext(ioDispatcher) {
+        val file = cacheFile(url, extension)
+        cacheLock(file).withLock {
+            val cachedLength = file.length()
+            if (cachedLength > 0L) {
+                if (maxDownloadBytes != null && cachedLength > maxDownloadBytes) {
+                    file.delete()
+                    throw DownloadSizeLimitExceededException(maxDownloadBytes)
+                }
+                try {
+                    return@withLock parser(file)
+                } catch (cancel: CancellationException) {
+                    // The old preview may still need a valid file after a cancelled refresh.
+                    throw cancel
+                } catch (_: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    file.delete()
+                }
             }
-
-        val file =
-            cacheState.file
-
-        ensureCachedDownload(
-            url =
-                url,
-            destination =
-                file,
-            maxDownloadBytes =
-                maxDownloadBytes,
-        )
-
-        return try {
-            parser(
-                file
-            )
-        } catch (
-            cancellation:
-            CancellationException
-        ) {
-            throw cancellation
-        } catch (
-            throwable: Exception
-        ) {
-            /*
-             * Only a previously cached file gets one recovery attempt.
-             *
-             * A newly downloaded file that already failed parsing should not be
-             * downloaded a second time.
-             */
-            if (
-                !cacheState.existed
-            ) {
-                throw throwable
+            // One attempt for a new file, or one recovery download for a corrupt cached file.
+            // A failed/cancelled attempt owns this path until cleanup is finished.
+            var accepted = false
+            try {
+                backendService.downloadToFile(url, file, maxDownloadBytes)
+                val result = parser(file)
+                currentCoroutineContext().ensureActive()
+                accepted = true
+                result
+            } finally {
+                if (!accepted) file.delete()
             }
-
-            deleteCacheFiles(
-                listOf(
-                    file.absolutePath
-                )
-            )
-
-            ensureCachedDownload(
-                url =
-                    url,
-                destination =
-                    file,
-                forceDownload =
-                    true,
-                maxDownloadBytes =
-                    maxDownloadBytes,
-            )
-
-            parser(
-                file
-            )
         }
     }
 
@@ -2040,11 +1927,6 @@ class PreviewRepository(
         fun content(): String =
             builder.toString()
     }
-
-    private data class CachedFileState(
-        val file: File,
-        val existed: Boolean,
-    )
 
     private data class PreviewColors(
         val background: String,

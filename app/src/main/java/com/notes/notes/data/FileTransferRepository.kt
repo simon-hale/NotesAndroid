@@ -22,6 +22,8 @@ import com.notes.notes.core.DownloadedFileEntry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.Closeable
@@ -96,6 +98,14 @@ class FileTransferRepository(
 ) {
 
     private val downloadRelativePath = "${Environment.DIRECTORY_DOWNLOADS}/Notes"
+
+    // MediaProvider normally adds the trailing slash. Never match a prefix or a subfolder.
+    private val notesFolder = "${MediaStore.Downloads.RELATIVE_PATH} IN (?, ?)"
+    private val ownDownloads = "$notesFolder AND ${MediaStore.Downloads.OWNER_PACKAGE_NAME} = ?"
+    private val completedDownloads = "$ownDownloads AND ${MediaStore.Downloads.IS_PENDING} = 0 " +
+            "AND ${MediaStore.Downloads.IS_TRASHED} = 0"
+    private fun folderArgs() = arrayOf(downloadRelativePath, "$downloadRelativePath/")
+    private fun ownedArgs() = folderArgs() + context.packageName
 
     /** Every logical transfer gets its own checkpoint directory, never shared with an unrelated one. */
     fun checkpointDirectoryPath(transferId: String): String {
@@ -341,11 +351,11 @@ class FileTransferRepository(
         val queryArgs = Bundle().apply {
             putString(
                 ContentResolver.QUERY_ARG_SQL_SELECTION,
-                "${MediaStore.Downloads.RELATIVE_PATH} LIKE ?",
+                notesFolder,
             )
             putStringArray(
                 ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,
-                arrayOf("$downloadRelativePath%"),
+                folderArgs(),
             )
             putInt(
                 MediaStore.QUERY_ARG_MATCH_PENDING,
@@ -554,16 +564,13 @@ class FileTransferRepository(
                 putString(
                     ContentResolver
                         .QUERY_ARG_SQL_SELECTION,
-                    "${MediaStore.Downloads.RELATIVE_PATH} LIKE ? AND " +
-                            "${MediaStore.Downloads.IS_PENDING} = 1",
+                    "$ownDownloads AND ${MediaStore.Downloads.IS_PENDING} = 1",
                 )
 
                 putStringArray(
                     ContentResolver
                         .QUERY_ARG_SQL_SELECTION_ARGS,
-                    arrayOf(
-                        "$downloadRelativePath%"
-                    ),
+                    ownedArgs(),
                 )
 
                 /*
@@ -630,58 +637,60 @@ class FileTransferRepository(
     }
 
     suspend fun listDownloadedFiles(): List<DownloadedFileEntry> = withContext(Dispatchers.IO) {
-        val resolver = context.contentResolver
         val projection = arrayOf(
-            MediaStore.Downloads._ID,
-            MediaStore.Downloads.DISPLAY_NAME,
-            MediaStore.Downloads.MIME_TYPE,
-            MediaStore.Downloads.SIZE,
+            MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME,
+            MediaStore.Downloads.MIME_TYPE, MediaStore.Downloads.SIZE,
+            MediaStore.Downloads.VOLUME_NAME, MediaStore.Downloads.GENERATION_MODIFIED,
         )
-        // Pending items stay invisible here: an incomplete transfer must never look like a download.
-        val selection = "${MediaStore.Downloads.RELATIVE_PATH} LIKE ? AND ${MediaStore.Downloads.IS_PENDING} = 0"
-        val selectionArgs = arrayOf("$downloadRelativePath%")
-        val sortOrder = "${MediaStore.Downloads.DATE_MODIFIED} DESC, ${MediaStore.Downloads.DISPLAY_NAME} ASC"
-        resolver.query(
-            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-            projection,
-            selection,
-            selectionArgs,
-            sortOrder,
-        )?.use { cursor ->
-            val idIndex = cursor.getColumnIndexOrThrow(MediaStore.Downloads._ID)
-            val nameIndex = cursor.getColumnIndexOrThrow(MediaStore.Downloads.DISPLAY_NAME)
-            val mimeTypeIndex = cursor.getColumnIndexOrThrow(MediaStore.Downloads.MIME_TYPE)
-            val sizeIndex = cursor.getColumnIndexOrThrow(MediaStore.Downloads.SIZE)
+        val sort = "${MediaStore.Downloads.DATE_MODIFIED} DESC, ${MediaStore.Downloads.DISPLAY_NAME} ASC"
+        val cursor = checkNotNull(context.contentResolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, completedDownloads, ownedArgs(), sort,
+        )) { "MediaStore could not list downloads" }
+        cursor.use {
+            val idIndex = it.getColumnIndexOrThrow(MediaStore.Downloads._ID)
+            val nameIndex = it.getColumnIndexOrThrow(MediaStore.Downloads.DISPLAY_NAME)
+            val mimeIndex = it.getColumnIndexOrThrow(MediaStore.Downloads.MIME_TYPE)
+            val sizeIndex = it.getColumnIndexOrThrow(MediaStore.Downloads.SIZE)
+            val volumeIndex = it.getColumnIndexOrThrow(MediaStore.Downloads.VOLUME_NAME)
+            val generationIndex = it.getColumnIndexOrThrow(MediaStore.Downloads.GENERATION_MODIFIED)
             buildList {
                 while (cursor.moveToNext()) {
-                    val id = cursor.getLong(idIndex)
                     val name = cursor.getString(nameIndex).orEmpty()
-                    if (name.isBlank()) continue
-                    val mimeType = cursor.getString(mimeTypeIndex).orEmpty()
-                    val sizeBytes = cursor.getLong(sizeIndex)
-                    val contentUri = ContentUris.withAppendedId(
-                        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                        id,
-                    )
-                    add(
-                        DownloadedFileEntry(
-                            id = id,
-                            name = name,
-                            mimeType = mimeType,
-                            sizeBytes = sizeBytes,
-                            contentUri = contentUri.toString(),
-                        )
-                    )
+                    val volume = cursor.getString(volumeIndex).orEmpty()
+                    if (name.isBlank() || volume.isBlank()) continue
+                    val id = cursor.getLong(idIndex)
+                    val uri = ContentUris.withAppendedId(MediaStore.Downloads.getContentUri(volume), id)
+                    add(DownloadedFileEntry(
+                        id = id, name = name, mimeType = cursor.getString(mimeIndex).orEmpty(),
+                        sizeBytes = cursor.getLong(sizeIndex), contentUri = uri.toString(),
+                        generationModified = cursor.getLong(generationIndex),
+                    ))
                 }
             }
-        }.orEmpty()
+        }
     }
 
-    suspend fun deleteDownloadedFile(file: DownloadedFileEntry) = withContext(Dispatchers.IO) {
-        val deleted = context.contentResolver.delete(Uri.parse(file.contentUri), null, null)
-        if (deleted <= 0) {
-            error("Unable to delete downloaded file: ${file.name}")
+    /** Return the number actually removed. Never re-enumerate the folder as the deletion target. */
+    suspend fun deleteDownloadedFiles(snapshot: List<DownloadedFileEntry>): Int = withContext(Dispatchers.IO) {
+        val where = "$completedDownloads AND ${MediaStore.Downloads._ID} = ? " +
+                "AND ${MediaStore.Downloads.GENERATION_MODIFIED} = ? AND ${MediaStore.Downloads.DISPLAY_NAME} = ?"
+        var removed = 0
+        for (file in snapshot) {
+            currentCoroutineContext().ensureActive()
+            try {
+                val uri = Uri.parse(file.contentUri)
+                val collection = MediaStore.Downloads.getContentUri(MediaStore.getVolumeName(uri))
+                if (uri != ContentUris.withAppendedId(collection, file.id)) continue
+                // Identity, owner, folder and publication state are checked atomically by the provider.
+                val args = ownedArgs() + arrayOf(file.id.toString(), file.generationModified.toString(), file.name)
+                if (context.contentResolver.delete(uri, where, args) == 1) removed++
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                // A removed volume or changed access must not prevent other confirmed items being tried.
+            }
         }
+        removed
     }
 
     private fun createOssClient(ticket: OssStsToken, credentialProvider: OSSCredentialProvider): OSS {

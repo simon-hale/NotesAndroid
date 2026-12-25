@@ -116,7 +116,8 @@ private fun glassStyle(
         whitePoint(if (dark) -.065f else .023f)
         chromaMultiplier(if (lens) 1f else 1.20f)
         contentNormalBlend(0f)
-        if (motion && controls) {
+        // The rail is a passive sampling surface. The lens owns all gesture feedback.
+        if (motion && controls && role != GlassRole.Navigation) {
             interactionLightRadiusFraction(.42f)
             hovered { lightingIntensity(.16f) }
             pressed {
@@ -401,9 +402,14 @@ private fun Modifier.glassBevel(outline: RoundedCornerShape, width: Dp, dark: Bo
 }
 
 @Composable
-private fun rememberGlassInput(source: HazeState) = remember(source) {
-    HazeInput.Sources(source, retention = HazeSourceRetention.ClearWhenUnavailable)
-}
+private fun rememberGlassInput(source: HazeState, continuous: Boolean = false) =
+    remember(source, continuous) {
+        HazeInput.Sources(
+            source,
+            retention = if (continuous) HazeSourceRetention.KeepLastFrame
+            else HazeSourceRetention.ClearWhenUnavailable,
+        )
+    }
 
 @Composable
 internal fun Modifier.notesGlass(
@@ -449,7 +455,7 @@ internal fun Modifier.notesGlass(
         surface.background(if (dark) Color.White.copy(alpha = .062f) else colors.primary.copy(alpha = .058f))
             .graphicsLayer { alpha = if (dark) .075f else .22f }
     } else surface.background(panel)
-    val input = rememberGlassInput(source)
+    val input = rememberGlassInput(source, continuous = rail || lens)
     val style = remember(outline, role, panel, dark, motion) {
         glassStyle(role, outline, panel, dark, motion)
     }
@@ -483,8 +489,8 @@ internal fun Modifier.raisedRailGlass(rail: HazeState): Modifier {
     val page = LocalGlassSource.current ?: return this
     val panel = MaterialTheme.colorScheme.surface
     val dark = panel.luminance() < .5f
-    val face = rememberGlassInput(page)
-    val edge = rememberGlassInput(rail)
+    val face = rememberGlassInput(page, continuous = true)
+    val edge = rememberGlassInput(rail, continuous = true)
     val outline = remember { RoundedCornerShape(50) }
     val through = remember(dark) { liftedOptics(outline, dark, rim = false) }
     val folded = remember(dark) { liftedOptics(outline, dark, rim = true) }
@@ -583,8 +589,11 @@ internal fun NotesPage(
     val paper = LocalNotesExtraColors.current.backgroundTop
     CompositionLocalProvider(LocalGlassSource provides source) {
         Box(modifier.fillMaxSize().statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
-            SubcomposeLayout(Modifier.widthIn(max = maxContentWidth).fillMaxSize()) { constraints ->
-                val gutter = if (constraints.maxWidth < 360.dp.roundToPx()) 10.dp else 16.dp
+            SubcomposeLayout(Modifier.fillMaxSize()) { constraints ->
+                // Keep the original content width on tablets. The light field spans the window.
+                val contentWidth = minOf(constraints.maxWidth, maxContentWidth.roundToPx())
+                val margin = ((constraints.maxWidth - contentWidth) / 2).toDp()
+                val gutter = margin + if (contentWidth < 360.dp.roundToPx()) 10.dp else 16.dp
                 val head = subcompose("header") {
                     Column(
                         modifier = Modifier.fillMaxWidth().notesArrival()
@@ -609,7 +618,7 @@ internal fun NotesPage(
                     Box(
                         Modifier.fillMaxSize()
                             .then(if (source == null) Modifier else Modifier.hazeSource(source))
-                            .background(paper)
+                            .notesBackdrop()
                             .padding(horizontal = gutter),
                     ) { content(inset) }
                 }.single().measure(constraints)

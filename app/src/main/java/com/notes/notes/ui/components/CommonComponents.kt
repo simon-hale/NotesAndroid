@@ -6,6 +6,14 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -40,7 +48,6 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -60,6 +67,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -102,44 +110,9 @@ internal fun themeModeIcon(mode: ThemeMode) = when (mode) {
     ThemeMode.DARK -> Icons.Outlined.DarkMode
 }
 
-@Composable
-fun GlassPanel(
-    modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val extraColors = LocalNotesExtraColors.current
-    if (onClick != null) {
-        val source = remember { MutableInteractionSource() }
-        Surface(
-            modifier = modifier.fillMaxWidth().notesFeedback(source, NotesGroupShape, shrink = 1f),
-            interactionSource = source,
-            onClick = onClick,
-            shape = NotesGroupShape,
-            color = extraColors.panelTop,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            border = BorderStroke(1.dp, extraColors.borderStrong),
-            shadowElevation = 0.dp,
-        ) {
-            Column(content = content)
-        }
-    } else {
-        Surface(
-            modifier = modifier.fillMaxWidth(),
-            shape = NotesGroupShape,
-            color = extraColors.panelTop,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            border = BorderStroke(1.dp, extraColors.borderStrong),
-            shadowElevation = 0.dp,
-        ) {
-            Column(content = content)
-        }
-    }
-}
-
 // Keep the suffix visible at rest. The full name remains the only scroll and accessibility target.
 @Composable
-private fun ScrollableName(name: String, style: TextStyle, color: Color) {
+internal fun ScrollableName(name: String, style: TextStyle, color: Color) {
     key(name) {
         val scroll = rememberScrollState()
         val abbreviate by remember(scroll) {
@@ -220,7 +193,7 @@ internal fun BusyLabel(label: String, busy: Boolean) {
             if (shown) {
                 CircularProgressIndicator(
                     Modifier.fillMaxSize(), strokeWidth = 2.dp,
-                    color = if (busy) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimary,
+                    color = androidx.compose.material3.LocalContentColor.current,
                 )
             }
         }
@@ -228,198 +201,28 @@ internal fun BusyLabel(label: String, busy: Boolean) {
 }
 
 @Composable
-fun InfoPill(
+internal fun InfoPill(
     label: String,
-    icon: ImageVector? = null,
-    highlighted: Boolean = false,
-    onClick: (() -> Unit)? = null,
-) {
-    val extraColors = LocalNotesExtraColors.current
-    val shape = RoundedCornerShape(999.dp)
-    val containerColor = if (highlighted) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant
-    }
-    val contentColor = if (highlighted) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    val content = @Composable {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                )
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-    if (onClick != null) {
-        val source = remember { MutableInteractionSource() }
-        Surface(
-            modifier = Modifier.semantics { isSelected = highlighted }.notesFeedback(source, shape),
-            interactionSource = source,
-            onClick = onClick,
-            shape = shape,
-            color = containerColor,
-            contentColor = contentColor,
-            border = BorderStroke(1.dp, if (highlighted) containerColor else extraColors.borderStrong),
-            shadowElevation = 0.dp,
-            content = content,
-        )
-    } else {
-        Surface(
-            shape = shape,
-            color = containerColor,
-            contentColor = contentColor,
-            border = BorderStroke(1.dp, if (highlighted) containerColor else extraColors.borderStrong),
-            content = content,
-        )
-    }
-}
-
-@Composable
-private fun SectionRowContent(
-    title: String,
-    subtitle: String?,
-    icon: ImageVector?,
-    resolvedIconBackground: Color?,
-    tint: Color,
-    scrollableTitle: Boolean,
-    trailing: @Composable RowScope.() -> Unit,
-) {
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-        val stack = scrollableTitle && subtitle != null &&
-                (maxWidth < 316.dp || (LocalDensity.current.fontScale > 1.25f && maxWidth < 460.dp))
-        val actions = @Composable {
-            Row(horizontalArrangement = Arrangement.spacedBy(0.dp),
-                verticalAlignment = Alignment.CenterVertically, content = trailing)
-        }
-        Column {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = if (icon == null) 36.dp else 48.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (icon != null) {
-                    IconBubble(icon = icon, background = resolvedIconBackground, tint = tint)
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    val style = MaterialTheme.typography.titleMedium
-                    val color = MaterialTheme.colorScheme.onSurface
-                    if (scrollableTitle) {
-                        ScrollableName(title, style, color)
-                    } else {
-                        Text(title, style = style, color = color, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    }
-                    if (!subtitle.isNullOrBlank()) {
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                            color = LocalNotesExtraColors.current.textMuted,
-                        )
-                    }
-                }
-                if (!stack) actions()
-            }
-            if (stack) Box(Modifier.align(Alignment.End)) { actions() }
-        }
-    }
-}
-
-@Composable
-private fun ClickableSectionRow(
-    title: String,
-    subtitle: String?,
-    icon: ImageVector?,
-    resolvedIconBackground: Color?,
-    tint: Color,
-    scrollableTitle: Boolean,
+    highlighted: Boolean,
+    enabled: Boolean = true,
     onClick: () -> Unit,
-    selected: Boolean,
-    trailing: @Composable RowScope.() -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     val source = remember { MutableInteractionSource() }
-    Surface(
-        modifier = Modifier.fillMaxWidth()
-            .semantics { if (selected) isSelected = true }
-            .notesFeedback(source, NotesGroupShape, shrink = 1f),
-        interactionSource = source,
-        onClick = onClick,
-        // Settings and sort choices already have a trailing check. Reserve row tint for disk items.
-        shape = NotesGroupShape,
-        color = if (selected && icon != null) MaterialTheme.colorScheme.primary.copy(alpha = .065f)
-        else Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        shadowElevation = 0.dp,
+    val ink = if (highlighted) colors.primary else colors.onSurfaceVariant
+    Box(
+        Modifier.heightIn(min = 48.dp)
+            .selectable(highlighted, source, null, enabled = enabled, role = Role.Tab, onClick = onClick)
+            .notesFeedback(source, CircleShape, enabled),
+        contentAlignment = Alignment.Center,
     ) {
-        SectionRowContent(
-            title = title,
-            subtitle = subtitle,
-            icon = icon,
-            resolvedIconBackground = resolvedIconBackground,
-            tint = tint,
-            scrollableTitle = scrollableTitle,
-            trailing = trailing,
+        Text(
+            label, maxLines = 1, style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (enabled) ink else ink.copy(alpha = .48f),
+            modifier = Modifier.background(ink.copy(alpha = if (highlighted) .135f else .048f), CircleShape)
+                .padding(horizontal = 13.dp, vertical = 8.dp),
         )
-    }
-}
-
-@Composable
-fun SettingsCard(
-    title: String,
-    description: String? = null,
-    icon: ImageVector,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    GlassPanel {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconBubble(
-                    icon = icon,
-                    background = null,
-                    size = 42.dp,
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    if (!description.isNullOrBlank()) {
-                        Text(
-                            text = description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = LocalNotesExtraColors.current.textMuted,
-                        )
-                    }
-                }
-            }
-            content()
-        }
     }
 }
 
@@ -551,7 +354,7 @@ fun StatusCard(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
 ) {
-    GlassPanel {
+    MattePanel {
         Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -569,12 +372,7 @@ fun StatusCard(
                 )
             }
             if (actionLabel != null && onAction != null) {
-                Button(
-                    onClick = onAction,
-                    shape = RoundedCornerShape(999.dp),
-                ) {
-                    Text(actionLabel)
-                }
+                FormAction(actionLabel, onAction)
             }
         }
     }
@@ -585,14 +383,14 @@ fun StatusCard(
 internal fun DirectoryPlaceholder(message: String) {
     if (!rememberBusyIndicator(true)) return
     val muted = LocalNotesExtraColors.current.textMuted
-    GlassPanel(modifier = Modifier.semantics { description = message; liveRegion = LiveRegionMode.Polite }) {
+    MattePanel(modifier = Modifier.semantics { description = message; liveRegion = LiveRegionMode.Polite }) {
         repeat(4) { index ->
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).heightIn(min = 56.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Box(Modifier.size(40.dp).background(muted.copy(alpha = .10f), CircleShape))
+                Box(Modifier.size(40.dp).background(muted.copy(alpha = .10f), RoundedCornerShape(32)))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.fillMaxWidth(if (index % 2 == 0) .60f else .48f).height(13.dp)
                         .background(muted.copy(alpha = .16f), CircleShape))
@@ -610,7 +408,7 @@ fun LoadingCard(message: String) {
         Spacer(Modifier.height(56.dp))
         return
     }
-    GlassPanel {
+    MattePanel {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -633,7 +431,7 @@ fun LoadingCard(message: String) {
 
 @Composable
 fun LoginReminderCard(message: String, actionLabel: String, onAction: () -> Unit) {
-    GlassPanel {
+    MattePanel {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -648,12 +446,7 @@ fun LoginReminderCard(message: String, actionLabel: String, onAction: () -> Unit
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
             )
-            Button(
-                onClick = onAction,
-                shape = RoundedCornerShape(999.dp),
-            ) {
-                Text(actionLabel)
-            }
+            FormAction(actionLabel, onAction)
         }
     }
 }
@@ -776,95 +569,11 @@ fun SectionListCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    GlassPanel(modifier = modifier) {
+    MattePanel(modifier = modifier) {
         Column(
             modifier = Modifier.padding(vertical = 4.dp),
             content = content,
         )
-    }
-}
-
-@Composable
-fun SectionRow(
-    title: String,
-    subtitle: String? = null,
-    icon: ImageVector? = null,
-    iconTint: Color = MaterialTheme.colorScheme.primary,
-    iconBackground: Color? = null,
-    emphasizeIconBackground: Boolean = false,
-    selected: Boolean = false,
-    scrollableTitle: Boolean = false,
-    onClick: (() -> Unit)? = null,
-    trailing: @Composable RowScope.() -> Unit = {},
-) {
-    val resolvedIconBackground = when {
-        selected -> weakEmphasisIconLayerColor()
-        emphasizeIconBackground -> iconBackground ?: neutralIconLayerColor()
-        else -> iconBackground
-    }
-    if (onClick != null) {
-        ClickableSectionRow(
-            title = title,
-            subtitle = subtitle,
-            icon = icon,
-            resolvedIconBackground = resolvedIconBackground,
-            tint = if (selected) MaterialTheme.colorScheme.primary else iconTint,
-            scrollableTitle = scrollableTitle,
-            onClick = onClick,
-            selected = selected,
-            trailing = trailing,
-        )
-    } else {
-        SectionRowContent(
-            title = title,
-            subtitle = subtitle,
-            icon = icon,
-            resolvedIconBackground = resolvedIconBackground,
-            tint = if (selected) MaterialTheme.colorScheme.primary else iconTint,
-            scrollableTitle = scrollableTitle,
-            trailing = trailing,
-        )
-    }
-}
-
-@Composable
-fun SectionDivider() {
-    HorizontalDivider(
-        modifier = Modifier.padding(start = 70.dp, end = 16.dp),
-        color = LocalNotesExtraColors.current.borderStrong,
-        thickness = 1.dp,
-    )
-}
-
-@Composable
-fun RowActionButton(
-    icon: ImageVector,
-    onClick: () -> Unit,
-    enabled: Boolean = true,
-    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceVariant,
-    contentDescription: String,
-) {
-    val source = remember { MutableInteractionSource() }
-    Box(
-        modifier = Modifier.size(48.dp).clip(CircleShape)
-            .clickable(
-                enabled = enabled, role = Role.Button,
-                interactionSource = source, indication = null, onClick = onClick,
-            )
-            .notesFeedback(source, CircleShape, enabled),
-        contentAlignment = Alignment.Center,
-    ) {
-        Surface(
-            Modifier.size(34.dp), shape = CircleShape,
-            color = if (enabled) containerColor else containerColor.copy(alpha = .45f),
-            contentColor = if (enabled) tint else tint.copy(alpha = .38f),
-            border = BorderStroke(1.dp, iconRingColor()),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription, Modifier.size(18.dp))
-            }
-        }
     }
 }
 
@@ -963,77 +672,163 @@ fun UserInitialAvatar(
 }
 
 @Composable
-fun SelectionCheck(selected: Boolean) {
-    // Keep the label and any swatch stationary when the selection changes.
-    Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-        if (selected) {
-            Icon(
-                imageVector = Icons.Rounded.Check,
-                contentDescription = null,
-                modifier = Modifier.size(24.dp)
-                    .background(MaterialTheme.colorScheme.primary, CircleShape)
-                    .padding(4.dp),
-                tint = MaterialTheme.colorScheme.onPrimary,
-            )
-        }
-    }
-}
-
-@Composable
-internal fun IconBubble(
-    icon: ImageVector,
-    background: Color?,
-    tint: Color,
-    size: Dp = 40.dp,
-) {
-    if (background == null) {
-        Box(
-            modifier = Modifier.size(size),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(size / 2.1f),
-                tint = tint,
-            )
-        }
-        return
-    }
-    Surface(
-        modifier = Modifier.size(size),
-        shape = CircleShape,
-        color = background,
-        contentColor = tint,
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(size / 2.1f),
-            )
-        }
-    }
-}
-
-@Composable
-private fun neutralIconLayerColor(): Color {
-    val surfaceIsDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    return if (surfaceIsDark) {
-        LocalNotesExtraColors.current.borderStrong.copy(alpha = 0.88f)
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant
-    }
-}
-
-@Composable
-private fun weakEmphasisIconLayerColor(): Color {
-    val surfaceIsDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    return MaterialTheme.colorScheme.primary.copy(alpha = if (surfaceIsDark) 0.24f else 0.12f)
-}
-
-@Composable
 private fun iconRingColor(): Color {
     val surfaceIsDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     return LocalNotesExtraColors.current.borderStrong.copy(alpha = if (surfaceIsDark) 0.96f else 0.88f)
+}
+
+@Composable
+internal fun ChoiceRow(
+    title: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leading: (@Composable () -> Unit)? = null,
+) {
+    val source = remember { MutableInteractionSource() }
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(15.dp)
+    val wash = if (selected) colors.primary.copy(alpha = if (LocalHighContrast.current) .18f else .095f)
+    else Color.Transparent
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape)
+            .background(wash)
+            .selectable(selected, source, null, role = Role.RadioButton, onClick = onClick)
+            .notesFeedback(source, shape, shrink = 1f)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        leading?.invoke()
+        Text(
+            title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) colors.primary else colors.onSurface,
+        )
+        Box(Modifier.size(22.dp)) {
+            if (selected) Icon(Icons.Rounded.Check, null, Modifier.fillMaxSize(), tint = colors.primary)
+        }
+    }
+}
+
+@Composable
+internal fun SectionDivider(start: Dp = 66.dp) {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = start, end = 16.dp),
+        thickness = Dp.Hairline,
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (LocalHighContrast.current) .55f else .20f),
+    )
+}
+
+/** The leading tile, text baseline and action targets line up across disk and transfer lists. */
+@Composable
+internal fun SectionRow(
+    title: String,
+    icon: ImageVector,
+    iconTint: Color = MaterialTheme.colorScheme.primary,
+    subtitle: String? = null,
+    selected: Boolean = false,
+    scrollableTitle: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    format: String? = null,
+    details: (@Composable () -> Unit)? = null,
+    trailing: @Composable RowScope.() -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val source = remember { MutableInteractionSource() }
+    val interaction = if (onClick == null) Modifier else Modifier
+        .clickable(source, null, role = Role.Button, onClick = onClick)
+        .notesFeedback(source, NotesGroupShape, shrink = 1f)
+    val fill = if (selected) colors.primary.copy(alpha = .10f) else Color.Transparent
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().semantics { if (selected) isSelected = true }
+            .padding(horizontal = 4.dp, vertical = 3.dp)
+            .clip(NotesGroupShape).background(fill).then(interaction),
+    ) {
+        val scale = LocalDensity.current.fontScale
+        // Leave enough room for a full timestamp at the user's font size.
+        val stack = if (details != null) maxWidth < 206.dp + 136.dp * scale
+        else maxWidth < 160.dp + 64.dp * scale
+        val actions = @Composable {
+            Row(verticalAlignment = Alignment.CenterVertically, content = trailing)
+        }
+        Column(Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp, top = 10.dp, bottom = if (stack) 0.dp else 10.dp)) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(
+                    Modifier.width(40.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    IconTile(if (selected) Icons.Rounded.Check else icon, if (selected) colors.primary else iconTint)
+                    if (!format.isNullOrBlank()) {
+                        Text(
+                            format, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 10.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = lerp(colors.onSurface, iconTint, .64f),
+                            modifier = Modifier.background(iconTint.copy(alpha = .12f), RoundedCornerShape(5.dp))
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                        )
+                    }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val style = MaterialTheme.typography.titleMedium
+                    if (scrollableTitle) {
+                        ScrollableName(title, style, colors.onSurface)
+                    } else {
+                        Text(title, style = style, color = colors.onSurface, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                    }
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(subtitle, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    }
+                    details?.invoke()
+                }
+                if (!stack) actions()
+            }
+            if (stack) Box(Modifier.align(Alignment.End)) { actions() }
+        }
+    }
+}
+
+@Composable
+internal fun RowActionButton(
+    icon: ImageVector,
+    onClick: () -> Unit,
+    contentDescription: String,
+    enabled: Boolean = true,
+    danger: Boolean = false,
+) {
+    val source = remember { MutableInteractionSource() }
+    val down by source.collectIsPressedAsState()
+    val focus by source.collectIsFocusedAsState()
+    val hover by source.collectIsHoveredAsState()
+    val colors = MaterialTheme.colorScheme
+    val ink = if (danger) coralInk() else lerp(colors.onSurfaceVariant, colors.onSurface, .18f)
+    val alpha = when {
+        !enabled -> 0f
+        down || focus -> .21f
+        hover -> .11f
+        else -> 0f
+    }
+    val glow = if (LocalMotionEnabled.current) {
+        animateFloatAsState(alpha, tween(if (down) NotesMotion.Press else NotesMotion.Release), label = "row-action")
+    } else rememberUpdatedState(alpha)
+    Box(
+        Modifier.size(48.dp)
+            .clickable(source, null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .drawWithCache {
+                val brush = Brush.radialGradient(listOf(ink, ink.copy(alpha = .68f), ink.copy(alpha = 0f)))
+                onDrawBehind {
+                    if (glow.value > 0f) drawCircle(brush, alpha = glow.value)
+                    if (focus && enabled) drawCircle(ink, 19.dp.toPx(), style = Stroke(1.5.dp.toPx()))
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription, Modifier.size(20.dp), tint = if (enabled) ink else ink.copy(alpha = .38f))
+    }
 }

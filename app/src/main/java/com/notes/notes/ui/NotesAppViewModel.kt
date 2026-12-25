@@ -71,6 +71,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.text.Collator
@@ -97,6 +99,7 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
     private val messageChannel = Channel<UiMessage>(capacity = Channel.BUFFERED)
     val messages = messageChannel.receiveAsFlow()
     private var latestDiskRequestToken = 0L
+    private val downloadedFilesMutex = Mutex()
 
     /** Last lifecycle state seen for every observed upload work, keyed by WorkManager id. */
     private val uploadWorkStates = mutableMapOf<UUID, WorkInfo.State>()
@@ -466,57 +469,56 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun loadDownloadedFiles() {
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    disk = it.disk.copy(
-                        isLoadingDownloadedFiles = true,
-                        downloadedFilesError = "",
-                    )
-                )
-            }
-            runCatching {
-                transferRepository.listDownloadedFiles()
-            }.onSuccess { files ->
-                _uiState.update {
-                    it.copy(
-                        disk = it.disk.copy(
-                            downloadedFiles = files,
-                            isLoadingDownloadedFiles = false,
-                            downloadedFilesError = "",
-                        )
-                    )
-                }
-            }.onFailure { throwable ->
-                _uiState.update {
-                    it.copy(
-                        disk = it.disk.copy(
-                            downloadedFiles = emptyList(),
-                            isLoadingDownloadedFiles = false,
-                            downloadedFilesError = toUserMessage(throwable),
-                        )
-                    )
-                }
-            }
-        }
+    fun loadDownloadedFiles() = updateDownloadedFiles(emptyList())
+
+    fun deleteDownloadedFile(file: DownloadedFileEntry) = deleteDownloadedFiles(listOf(file))
+
+    fun deleteDownloadedFiles(files: List<DownloadedFileEntry>) {
+        if (files.isEmpty()) return
+        updateDownloadedFiles(files.distinctBy { it.contentUri })
     }
 
-    fun deleteDownloadedFile(file: DownloadedFileEntry) {
+    // WorkManager can complete a new download while the user confirms a deletion.
+    // Serialize the operations so an older query can never restore stale rows.
+    private fun updateDownloadedFiles(toDelete: List<DownloadedFileEntry>) {
+        val session = _uiState.value.session
         viewModelScope.launch {
-            runCatching {
-                transferRepository.deleteDownloadedFile(file)
-            }.onSuccess {
+            downloadedFilesMutex.withLock {
+                if (_uiState.value.session != session) return@withLock
                 _uiState.update { state ->
-                    state.copy(
-                        disk = state.disk.copy(
-                            downloadedFiles = state.disk.downloadedFiles.filterNot { it.id == file.id }
-                        )
-                    )
+                    state.copy(disk = state.disk.copy(isLoadingDownloadedFiles = true, downloadedFilesError = ""))
                 }
-                sendSuccessMessage(strings().fileDisk.deleted)
-            }.onFailure { throwable ->
-                sendThrowableMessage(throwable)
+                val zh = _uiState.value.settings.language == AppLanguage.ZH_CN
+                try {
+                    if (toDelete.isNotEmpty()) {
+                        val removed = transferRepository.deleteDownloadedFiles(toDelete)
+                        if (_uiState.value.session != session) return@withLock
+                        val skipped = toDelete.size - removed
+                        when {
+                            skipped > 0 -> sendWarningMessage(
+                                if (zh) "已删除 ${removed} 个文件，另有 ${skipped} 个已更改、不存在或无法删除。"
+                                else "Deleted $removed. $skipped changed, missing or inaccessible.",
+                            )
+                            removed == 1 -> sendSuccessMessage(strings().fileDisk.deleted)
+                            else -> sendSuccessMessage(if (zh) "已删除 ${removed} 个本地文件" else "Deleted $removed local files")
+                        }
+                    }
+                    val current = transferRepository.listDownloadedFiles()
+                    _uiState.update { state ->
+                        if (state.session != session) state else state.copy(disk = state.disk.copy(
+                            downloadedFiles = current, isLoadingDownloadedFiles = false, downloadedFilesError = "",
+                        ))
+                    }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    _uiState.update { state ->
+                        if (state.session != session) state else state.copy(disk = state.disk.copy(
+                            downloadedFiles = emptyList(), isLoadingDownloadedFiles = false,
+                            downloadedFilesError = if (zh) "无法读取本地下载列表，请重试。" else "Could not read local downloads. Try again.",
+                        ))
+                    }
+                }
             }
         }
     }
@@ -1732,20 +1734,20 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
         if (published.downloadTransfers.size != downloadEntries.size) return true
         if (published.uploadTransfers.zip(uploadEntries).any { (current, next) ->
                 current.transferId != next.transferId ||
-                    current.displayName != next.displayName ||
-                    current.phase != next.phase ||
-                    current.fileBytes != next.fileBytes ||
-                    current.waitingForNetwork != next.waitingForNetwork
+                        current.displayName != next.displayName ||
+                        current.phase != next.phase ||
+                        current.fileBytes != next.fileBytes ||
+                        current.waitingForNetwork != next.waitingForNetwork
             }
         ) {
             return true
         }
         return published.downloadTransfers.zip(downloadEntries).any { (current, next) ->
             current.transferId != next.transferId ||
-                current.fileName != next.fileName ||
-                current.phase != next.phase ||
-                current.totalBytes != next.totalBytes ||
-                current.waitingForNetwork != next.waitingForNetwork
+                    current.fileName != next.fileName ||
+                    current.phase != next.phase ||
+                    current.totalBytes != next.totalBytes ||
+                    current.waitingForNetwork != next.waitingForNetwork
         }
     }
 
@@ -2611,8 +2613,8 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
         val completedBytes = infos
             .filter { info ->
                 info.state == WorkInfo.State.SUCCEEDED &&
-                    info.outputData.getString(UploadWorker.KEY_RESULT_BATCH_ID) == batchId &&
-                    info.outputData.getString(UploadWorker.KEY_RESULT_OUTCOME) == UploadWorker.OUTCOME_SUCCESS
+                        info.outputData.getString(UploadWorker.KEY_RESULT_BATCH_ID) == batchId &&
+                        info.outputData.getString(UploadWorker.KEY_RESULT_OUTCOME) == UploadWorker.OUTCOME_SUCCESS
             }
             .sumOf { info -> info.outputData.getLong(UploadWorker.KEY_RESULT_FILE_BYTES, 0L) }
 
@@ -4676,8 +4678,8 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
         // while a pending work item needs it, or while it is still a selected candidate. A
         // metadata-pending transfer already uploaded everything and does not count as a consumer.
         val stillNeeded = uriString in UploadTransfer.sourceDocumentsInUse(uploadTransfers) ||
-            uploadWorkInfos.any { !it.state.isFinished && UploadWork.sourceUri(it) == uriString } ||
-            _uiState.value.disk.uploadCandidates.any { it.uriString == uriString }
+                uploadWorkInfos.any { !it.state.isFinished && UploadWork.sourceUri(it) == uriString } ||
+                _uiState.value.disk.uploadCandidates.any { it.uriString == uriString }
         if (stillNeeded) return null
 
         return UploadUriPermissionManager.releaseReadPermission(

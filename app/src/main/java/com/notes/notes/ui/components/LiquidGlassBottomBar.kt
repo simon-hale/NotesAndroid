@@ -2,6 +2,7 @@ package com.notes.notes.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -52,13 +53,14 @@ import kotlin.math.roundToInt
 private data class TabItem(val tab: AppTab, val icon: ImageVector, val label: String)
 
 private const val HoldMillis = 140L
+private val TabSlide = tween<Float>(durationMillis = 165, easing = CubicBezierEasing(.22f, .68f, .25f, 1f))
+private enum class RailPhase { Pending, Tracking, Settling }
 
 // A fresh contact owns the hold timer. Its position stays fractional until the pointer is lifted.
 @Stable
 private class RailContact(initial: Float) {
     var position by mutableFloatStateOf(initial)
-    var tracking by mutableStateOf(false)
-    var released by mutableStateOf(false)
+    var phase by mutableStateOf(RailPhase.Pending)
 }
 
 @Composable
@@ -89,11 +91,11 @@ internal fun LiquidGlassBottomBar(
     LaunchedEffect(contact) {
         val finger = contact ?: return@LaunchedEffect
         delay(HoldMillis)
-        if (contact === finger) finger.tracking = true
+        if (contact === finger && finger.phase == RailPhase.Pending) finger.phase = RailPhase.Tracking
     }
     // Only a hold owns a spring. A new down also interrupts a previous release.
-    val hold = contact?.takeIf { it.tracking }
-    val tracking = hold != null && !hold.released
+    val hold = contact?.takeUnless { it.phase == RailPhase.Pending }
+    val tracking = hold?.phase == RailPhase.Tracking
     val highlighted by remember(selected, hold, tracking) {
         derivedStateOf {
             if (tracking) hold.position.roundToInt().coerceIn(items.indices)
@@ -141,13 +143,13 @@ internal fun LiquidGlassBottomBar(
                                 if (point.position.x != point.previousPosition.x) lastMove = point.uptimeMillis
                                 tracker.addPosition(point.uptimeMillis, point.position)
                                 if (abs(delta.x) >= slop) moved = true
-                                if (!finger.tracking) {
+                                if (finger.phase == RailPhase.Pending) {
                                     if (abs(delta.y) > slop && abs(delta.y) > abs(delta.x)) {
                                         point.consume()
                                         break
                                     }
                                     if (point.pressed && point.uptimeMillis - down.uptimeMillis >= HoldMillis) {
-                                        finger.tracking = true
+                                        finger.phase = RailPhase.Tracking
                                     } else if (!moved) {
                                         // The child selectable commits a tap on up without a timer.
                                         if (!point.pressed) break
@@ -168,7 +170,9 @@ internal fun LiquidGlassBottomBar(
                             }
                         } finally {
                             if (contact === finger) {
-                                if (finger.tracking) finger.released = true else contact = null
+                                if (finger.phase == RailPhase.Tracking) {
+                                    finger.phase = RailPhase.Settling
+                                } else contact = null
                             }
                         }
                     }
@@ -224,13 +228,15 @@ private fun RailLens(
     rail: HazeState?,
     onSettled: (RailContact) -> Unit,
 ) {
-    val tracking = hold != null && !hold.released
+    val tracking = hold?.phase == RailPhase.Tracking
     val target = if (tracking) hold.position else selected.toFloat()
-    val animated = motion && hold != null
+    val magnifying = motion && hold != null
     val follow = animateFloatAsState(
         target,
         animationSpec = when {
-            !animated -> snap()
+            !motion -> snap()
+            // Selection is already committed. Retarget a single in-flight slide, never queue taps.
+            hold == null -> TabSlide
             tracking -> spring(dampingRatio = .98f, stiffness = 2450f, visibilityThreshold = .001f)
             else -> spring(dampingRatio = .86f, stiffness = 820f, visibilityThreshold = .001f)
         },
@@ -255,7 +261,7 @@ private fun RailLens(
     // offset places the source at its actual sampling position, including in RTL.
     Box(
         Modifier.size(rest).offset {
-            val x = if (animated) follow.value else target
+            val x = if (motion) follow.value else target
             IntOffset(((x + .5f) * metrics.itemTouchSize.toPx() - rest.toPx() * .5f).roundToInt(), 0)
         },
     ) {
@@ -263,7 +269,7 @@ private fun RailLens(
             Box(
                 Modifier.matchParentSize()
                     .graphicsLayer {
-                        val pressure = if (animated) lift.value.coerceIn(0f, 1f) else 0f
+                        val pressure = if (magnifying) lift.value.coerceIn(0f, 1f) else 0f
                         val factor = 1f + (diameter / rest - 1f) * pressure
                         scaleX = factor
                         scaleY = factor
@@ -277,7 +283,7 @@ private fun RailLens(
                     ),
             )
         }
-        if (showGlass && animated && rail != null) {
+        if (showGlass && magnifying && rail != null) {
             // Measure at the final diameter. No upscaled bitmap or remeasurement on every frame.
             Box(
                 Modifier.matchParentSize()

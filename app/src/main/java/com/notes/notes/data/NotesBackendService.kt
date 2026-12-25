@@ -5,6 +5,8 @@ import com.notes.notes.core.AppLanguage
 import com.notes.notes.core.DirectoryEntry
 import com.notes.notes.core.FileEntry
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
@@ -520,12 +522,10 @@ class NotesBackendService {
                 parentDir,
             )
 
-        val connection =
-            openRawConnection(
-                url
-            )
-
+        var opened: HttpURLConnection? = null
         try {
+            currentCoroutineContext().ensureActive()
+            val connection = openRawConnection(url).also { opened = it }
             /*
              * Keep HTTP byte counts aligned with the object itself. The streaming
              * counter below remains authoritative even when Content-Length is not
@@ -592,7 +592,9 @@ class NotesBackendService {
                     var copiedBytes =
                         0L
 
+                    val request = currentCoroutineContext()
                     while (true) {
+                        request.ensureActive()
                         val read =
                             input.read(
                                 buffer
@@ -636,20 +638,17 @@ class NotesBackendService {
                 }
             }
 
+            currentCoroutineContext().ensureActive()
             moveDownloadedFile(
                 tempFile,
                 destination,
             )
         } finally {
-            connection.disconnect()
-
-            /*
-             * Also removes a partially downloaded oversized preview. Once the
-             * atomic move succeeded tempFile no longer exists.
-             */
-            if (
-                tempFile.exists()
-            ) {
+            // Also covers cancellation, malformed URLs and failures during connection setup.
+            try {
+                opened?.disconnect()
+            } finally {
+                // A successful atomic move already removed this temporary path.
                 tempFile.delete()
             }
         }

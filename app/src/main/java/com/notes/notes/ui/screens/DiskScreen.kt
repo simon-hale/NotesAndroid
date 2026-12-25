@@ -10,9 +10,8 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,13 +26,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.outlined.Delete
@@ -41,18 +41,18 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Slideshow
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.UploadFile
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,19 +66,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawOutline
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.notes.notes.core.AppLanguage
 import com.notes.notes.core.AppStrings
 import com.notes.notes.core.AppTab
@@ -101,25 +99,27 @@ import com.notes.notes.ui.NotesAppViewModel
 import com.notes.notes.ui.components.ActionChip
 import com.notes.notes.ui.components.BreadcrumbBar
 import com.notes.notes.ui.components.ChipProgressRing
+import com.notes.notes.ui.components.ChoiceRow
 import com.notes.notes.ui.components.DirectoryPlaceholder
 import com.notes.notes.ui.components.FloatingToolbar
-import com.notes.notes.ui.components.GlassPanel
-import com.notes.notes.ui.components.IconBubble
+import com.notes.notes.ui.components.IconTile
 import com.notes.notes.ui.components.InfoPill
 import com.notes.notes.ui.components.LoadingCard
+import com.notes.notes.ui.components.LocalHighContrast
 import com.notes.notes.ui.components.LoginReminderCard
+import com.notes.notes.ui.components.MattePanel
 import com.notes.notes.ui.components.NotesAlertDialog
-import com.notes.notes.ui.components.NotesModalBottomSheet
-import com.notes.notes.ui.components.NotesGroupRadius
+import com.notes.notes.ui.components.NotesField
 import com.notes.notes.ui.components.NotesGroupShape
+import com.notes.notes.ui.components.NotesModalBottomSheet
 import com.notes.notes.ui.components.NotesPage
 import com.notes.notes.ui.components.RowActionButton
 import com.notes.notes.ui.components.ScreenHeader
 import com.notes.notes.ui.components.SectionDivider
 import com.notes.notes.ui.components.SectionListCard
 import com.notes.notes.ui.components.SectionRow
-import com.notes.notes.ui.components.SelectionCheck
 import com.notes.notes.ui.components.StatusCard
+import com.notes.notes.ui.components.matteGroup
 import com.notes.notes.ui.components.notesFeedback
 import com.notes.notes.ui.components.notesLabel
 import com.notes.notes.ui.components.themeModeIcon
@@ -525,6 +525,7 @@ fun DiskScreen(
                 downloadedFilesSheetVisible = false
             },
             onRetry = viewModel::loadDownloadedFiles,
+            onDeleteAll = viewModel::deleteDownloadedFiles,
             onOpenFile = { file ->
                 openDownloadedFile(
                     context,
@@ -624,7 +625,7 @@ fun DiskScreen(
     }
 
     renameDirectoryTarget?.let { directory ->
-        RenameDialog(
+        RenameSheet(
             title = strings.fileDisk.changeDirectoryTitle,
             label = strings.fileDisk.renameNewName,
             hint = strings.fileDisk.renameDirectoryHint,
@@ -640,7 +641,7 @@ fun DiskScreen(
     }
 
     renameFileTarget?.let { file ->
-        RenameDialog(
+        RenameSheet(
             title = strings.fileDisk.changeFileTitle,
             label = strings.fileDisk.renameNewName,
             hint = strings.fileDisk.renameFileHint,
@@ -838,159 +839,15 @@ private fun downloadRingDescription(
     DownloadRingMode.HIDDEN -> strings.transfers.downloadRingIdle
 }
 
-/*
- * One lazy row of the directory/file group.
- *
- * Every row is independently lazy while adjacent rows visually join into
- * the same rounded SectionListCard used by the previous eager implementation.
- */
+// Independently lazy rows join into one content-height matte group.
 @Composable
-private fun DiskLazyEntryContainer(
-    globalIndex: Int,
-    totalCount: Int,
-    content: @Composable () -> Unit,
-) {
-    if (totalCount <= 0) {
-        return
-    }
-
-    val isFirst =
-        globalIndex == 0
-
-    val isLast =
-        globalIndex ==
-                totalCount - 1
-
-    val shape = remember(isFirst, isLast) {
-        val top = if (isFirst) NotesGroupRadius else 0.dp
-        val bottom = if (isLast) NotesGroupRadius else 0.dp
-        RoundedCornerShape(topStart = top, topEnd = top, bottomEnd = bottom, bottomStart = bottom)
-    }
-
-    val extraColors =
-        LocalNotesExtraColors.current
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .diskGroupedEntrySurface(
-                shape = shape,
-                backgroundColor =
-                    extraColors.panelTop,
-                borderColor =
-                    extraColors.borderStrong,
-                keepTopBorder =
-                    isFirst,
-                keepBottomBorder =
-                    isLast,
-            ),
-    ) {
+private fun DiskLazyEntryContainer(globalIndex: Int, totalCount: Int, content: @Composable () -> Unit) {
+    val last = globalIndex == totalCount - 1
+    Column(Modifier.fillMaxWidth().matteGroup(first = globalIndex == 0, last = last)) {
         content()
-
-        if (!isLast) {
-            SectionDivider()
-        }
+        if (!last) SectionDivider()
     }
 }
-
-private fun Modifier.diskGroupedEntrySurface(
-    shape: Shape,
-    backgroundColor: Color,
-    borderColor: Color,
-    keepTopBorder: Boolean,
-    keepBottomBorder: Boolean,
-): Modifier =
-    this
-        .clip(shape)
-        .background(
-            color = backgroundColor,
-            shape = shape,
-        )
-        .drawWithCache {
-            val strokeWidth =
-                1.dp.toPx()
-
-            val coverHeight =
-                strokeWidth * 2f
-
-            val coverWidth =
-                (
-                        size.width -
-                                strokeWidth * 2f
-                        ).coerceAtLeast(0f)
-
-            val outline =
-                shape.createOutline(
-                    size = size,
-                    layoutDirection =
-                        layoutDirection,
-                    density = this,
-                )
-
-            val stroke =
-                Stroke(
-                    width = strokeWidth
-                )
-
-            onDrawBehind {
-                drawOutline(
-                    outline = outline,
-                    color = borderColor,
-                    style = stroke,
-                )
-
-                /*
-                 * Erase only the INNER horizontal border.
-                 *
-                 * Keep one stroke-width on each side so adjacent lazy rows
-                 * still form one continuous outer card border.
-                 */
-                if (!keepTopBorder) {
-                    drawRect(
-                        color =
-                            backgroundColor,
-                        topLeft =
-                            Offset(
-                                x = strokeWidth,
-                                y = 0f,
-                            ),
-                        size =
-                            Size(
-                                width =
-                                    coverWidth,
-                                height =
-                                    coverHeight,
-                            ),
-                    )
-                }
-
-                if (!keepBottomBorder) {
-                    drawRect(
-                        color =
-                            backgroundColor,
-                        topLeft =
-                            Offset(
-                                x = strokeWidth,
-                                y =
-                                    (
-                                            size.height -
-                                                    coverHeight
-                                            )
-                                        .coerceAtLeast(
-                                            0f
-                                        ),
-                            ),
-                        size =
-                            Size(
-                                width =
-                                    coverWidth,
-                                height =
-                                    coverHeight,
-                            ),
-                    )
-                }
-            }
-        }
 
 @Composable
 private fun DirectoryCard(
@@ -999,23 +856,14 @@ private fun DirectoryCard(
     onRename: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val dark = MaterialTheme.colorScheme.surface.luminance() < .5f
     SectionRow(
         title = directory.name,
         icon = Icons.Outlined.Folder,
-        emphasizeIconBackground = true,
+        iconTint = if (dark) Color(0xFF86BEFA) else Color(0xFF246AAE),
         scrollableTitle = true,
         onClick = onOpen,
-        trailing = {
-            RowActionButton(icon = Icons.Outlined.Edit, contentDescription = notesLabel("重命名", "Rename"), onClick = onRename)
-            RowActionButton(
-                contentDescription = notesLabel("删除", "Delete"),
-                icon = Icons.Outlined.Delete,
-                onClick = onDelete,
-                tint = MaterialTheme.colorScheme.error,
-                containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
-            )
-        },
-    )
+    ) { ItemActions(onRename, onDelete) }
 }
 
 @Composable
@@ -1027,26 +875,49 @@ private fun FileCard(
     onDelete: () -> Unit,
     onDownload: () -> Unit,
 ) {
-    val (icon, iconTint) = fileVisual(file)
+    val type = file.type.ifBlank { file.name.substringAfterLast('.', "") }.removePrefix(".")
+    val (icon, tint) = fileVisual(type)
     SectionRow(
         title = file.name,
-        subtitle = fileMetadata(file),
-        icon = if (selected) Icons.Rounded.Check else icon,
-        iconTint = iconTint,
+        icon = icon,
+        iconTint = tint,
         selected = selected,
         scrollableTitle = true,
         onClick = onSelect,
-        trailing = {
-            RowActionButton(icon = Icons.Outlined.Download, contentDescription = notesLabel("下载", "Download"), onClick = onDownload)
-            RowActionButton(icon = Icons.Outlined.Edit, contentDescription = notesLabel("重命名", "Rename"), onClick = onRename)
-            RowActionButton(
-                contentDescription = notesLabel("删除", "Delete"),
-                icon = Icons.Outlined.Delete,
-                onClick = onDelete,
-                tint = MaterialTheme.colorScheme.error,
-                containerColor = LocalNotesExtraColors.current.danger.copy(alpha = 0.12f),
-            )
+        format = if (type.equals("markdown", ignoreCase = true)) "MD" else type.uppercase(),
+        details = {
+            FileTime(file.lastModifiedTime, notesLabel("修改时间", "Modified"), primary = true)
+            FileTime(file.creationTime, notesLabel("创建时间", "Created"), primary = file.lastModifiedTime.isBlank())
         },
+    ) {
+        RowActionButton(Icons.Outlined.Download, onDownload, notesLabel("下载", "Download"))
+        ItemActions(onRename, onDelete)
+    }
+}
+
+@Composable
+private fun ItemActions(onRename: () -> Unit, onDelete: () -> Unit) {
+    RowActionButton(Icons.Outlined.Edit, onRename, notesLabel("重命名", "Rename"))
+    RowActionButton(Icons.Outlined.Delete, onDelete, notesLabel("删除", "Delete"), danger = true)
+}
+
+@Composable
+private fun FileTime(time: String, description: String, primary: Boolean) {
+    if (time.isBlank()) return
+    val colors = MaterialTheme.colorScheme
+    val ink = when {
+        LocalHighContrast.current -> colors.onSurface
+        primary -> lerp(colors.onSurfaceVariant, colors.onSurface, .20f)
+        else -> colors.onSurfaceVariant
+    }
+    Text(
+        text = time,
+        modifier = Modifier.clearAndSetSemantics { contentDescription = "$description  $time" },
+        style = MaterialTheme.typography.bodySmall.copy(
+            fontSize = if (primary) 12.sp else 11.sp, lineHeight = if (primary) 16.sp else 14.sp,
+            fontFeatureSettings = "tnum",
+        ),
+        color = ink,
     )
 }
 
@@ -1157,27 +1028,27 @@ private fun SortBottomSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(strings.fileDisk.sortOptionsTitle, style = MaterialTheme.typography.titleLarge)
-            SectionListCard {
+            SectionListCard(Modifier.selectableGroup()) {
                 SortOption(strings.fileDisk.sortNameAscending, uiState.disk.sortKey == SortKey.NAME && uiState.disk.directorySortDirection == SortDirection.ASC) {
                     onApply(SortKey.NAME, SortDirection.ASC)
                 }
-                SectionDivider()
+                SectionDivider(start = 20.dp)
                 SortOption(strings.fileDisk.sortNameDescending, uiState.disk.sortKey == SortKey.NAME && uiState.disk.directorySortDirection == SortDirection.DESC) {
                     onApply(SortKey.NAME, SortDirection.DESC)
                 }
-                SectionDivider()
+                SectionDivider(start = 20.dp)
                 SortOption(strings.fileDisk.sortCreationNewest, uiState.disk.sortKey == SortKey.CREATED && uiState.disk.sortDirection == SortDirection.DESC) {
                     onApply(SortKey.CREATED, SortDirection.DESC)
                 }
-                SectionDivider()
+                SectionDivider(start = 20.dp)
                 SortOption(strings.fileDisk.sortCreationOldest, uiState.disk.sortKey == SortKey.CREATED && uiState.disk.sortDirection == SortDirection.ASC) {
                     onApply(SortKey.CREATED, SortDirection.ASC)
                 }
-                SectionDivider()
+                SectionDivider(start = 20.dp)
                 SortOption(strings.fileDisk.sortModifiedNewest, uiState.disk.sortKey == SortKey.UPDATED && uiState.disk.sortDirection == SortDirection.DESC) {
                     onApply(SortKey.UPDATED, SortDirection.DESC)
                 }
-                SectionDivider()
+                SectionDivider(start = 20.dp)
                 SortOption(strings.fileDisk.sortModifiedOldest, uiState.disk.sortKey == SortKey.UPDATED && uiState.disk.sortDirection == SortDirection.ASC) {
                     onApply(SortKey.UPDATED, SortDirection.ASC)
                 }
@@ -1188,12 +1059,7 @@ private fun SortBottomSheet(
 
 @Composable
 private fun SortOption(label: String, selected: Boolean, onClick: () -> Unit) {
-    SectionRow(
-        title = label,
-        selected = selected,
-        onClick = onClick,
-        trailing = { SelectionCheck(selected) },
-    )
+    ChoiceRow(label, selected, onClick, modifier = Modifier.padding(horizontal = 6.dp))
 }
 
 @Composable
@@ -1203,8 +1069,14 @@ private fun DownloadedFilesBottomSheet(
     onRetry: () -> Unit,
     onOpenFile: (DownloadedFileEntry) -> Unit,
     onDeleteFile: (DownloadedFileEntry) -> Unit,
+    onDeleteAll: (List<DownloadedFileEntry>) -> Unit,
 ) {
     val strings = stringsFor(uiState.settings.language)
+    val disk = uiState.disk
+    val deleteLabel = notesLabel("全部删除", "Delete all")
+    var confirmation by remember { mutableStateOf<List<DownloadedFileEntry>?>(null) }
+    val canDelete = !disk.isLoadingDownloadedFiles && disk.downloadedFilesError.isBlank() &&
+            disk.downloadedFiles.isNotEmpty()
 
     NotesModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1215,10 +1087,24 @@ private fun DownloadedFilesBottomSheet(
                 .padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = "Download/Notes",
-                style = MaterialTheme.typography.titleLarge,
-            )
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "Download/Notes", Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                if (canDelete) {
+                    SheetAction(
+                        label = deleteLabel, style = SheetActionStyle.Destructive,
+                        icon = Icons.Outlined.Delete,
+                        modifier = Modifier.widthIn(max = 144.dp),
+                        onClick = { confirmation = disk.downloadedFiles.toList() },
+                    )
+                }
+            }
 
             when {
                 uiState.disk.isLoadingDownloadedFiles -> {
@@ -1246,7 +1132,7 @@ private fun DownloadedFilesBottomSheet(
                     SectionListCard {
                         uiState.disk.downloadedFiles.forEachIndexed { index, file ->
                             val (icon, iconTint) =
-                                downloadedFileVisual(file)
+                                transferFileVisual(file.name)
 
                             SectionRow(
                                 title = file.name,
@@ -1267,11 +1153,7 @@ private fun DownloadedFilesBottomSheet(
                                         onClick = {
                                             onDeleteFile(file)
                                         },
-                                        tint = MaterialTheme.colorScheme.error,
-                                        containerColor =
-                                            LocalNotesExtraColors.current.danger.copy(
-                                                alpha = 0.12f
-                                            ),
+                                        danger = true,
                                     )
                                 },
                             )
@@ -1284,6 +1166,31 @@ private fun DownloadedFilesBottomSheet(
                 }
             }
         }
+    }
+
+    confirmation?.let { snapshot ->
+        val count = snapshot.size
+        NotesAlertDialog(
+            onDismissRequest = { confirmation = null },
+            title = { Text(notesLabel("删除全部本地下载？", "Delete all local downloads?")) },
+            text = {
+                Text(notesLabel(
+                    "将从 Download/Notes 永久删除列表中的 ${count} 个文件。云端文件和正在下载的任务不受影响。",
+                    "Permanently delete the $count listed ${if (count == 1) "file" else "files"} from Download/Notes? Cloud files and active downloads are unaffected.",
+                ))
+            },
+            dismissButton = { TextButton(onClick = { confirmation = null }) { Text(strings.common.cancel) } },
+            confirmButton = {
+                TextButton(
+                    enabled = canDelete && confirmation != null,
+                    onClick = {
+                        val confirmed = confirmation ?: return@TextButton
+                        confirmation = null
+                        onDeleteAll(confirmed)
+                    },
+                ) { Text(deleteLabel, color = MaterialTheme.colorScheme.error) }
+            },
+        )
     }
 }
 
@@ -1371,11 +1278,7 @@ private fun DownloadTransfersBottomSheet(
                                     onClick = {
                                         onDeleteDownload(transfer.transferId)
                                     },
-                                    tint = MaterialTheme.colorScheme.error,
-                                    containerColor =
-                                        LocalNotesExtraColors.current.danger.copy(
-                                            alpha = 0.12f
-                                        ),
+                                    danger = true,
                                 )
                             }
 
@@ -1480,7 +1383,7 @@ private fun UploadBottomSheet(
                 val title = if (creating) strings.fileDisk.createFolderTitle else strings.fileDisk.uploadFilesTitle
                 val switches = @Composable {
                     Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        modifier = Modifier.selectableGroup().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1521,13 +1424,7 @@ private fun UploadBottomSheet(
             }
 
             if (creating) {
-                OutlinedTextField(
-                    value = folderName,
-                    onValueChange = onFolderNameChange,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(strings.fileDisk.dirName) },
-                    singleLine = true,
-                )
+                NotesField(value = folderName, onValueChange = onFolderNameChange, label = strings.fileDisk.dirName)
             } else {
                 /*
                  * Once the batch exists, the selection UI disappears entirely. This makes it
@@ -1548,7 +1445,7 @@ private fun UploadBottomSheet(
                     )
                 } else {
                     if (uploadCandidates.isEmpty()) {
-                        GlassPanel {
+                        MattePanel {
                             Text(
                                 text = strings.fileDisk.emptySelectionHint,
                                 modifier = Modifier.padding(
@@ -1588,12 +1485,7 @@ private fun UploadBottomSheet(
                                             onClick = {
                                                 onRemoveCandidate(candidate)
                                             },
-                                            tint =
-                                                MaterialTheme.colorScheme.error,
-                                            containerColor =
-                                                MaterialTheme.colorScheme.error.copy(
-                                                    alpha = 0.12f
-                                                ),
+                                            danger = true,
                                         )
                                     },
                                 )
@@ -1702,11 +1594,7 @@ private fun UploadTransferPanel(
                                 onClick = {
                                     onDelete(transfer.transferId)
                                 },
-                                tint = MaterialTheme.colorScheme.error,
-                                containerColor =
-                                    LocalNotesExtraColors.current.danger.copy(
-                                        alpha = 0.12f
-                                    ),
+                                danger = true,
                             )
                         }
 
@@ -1744,9 +1632,8 @@ private fun TransferProgressRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconBubble(
+        IconTile(
             icon = icon,
-            background = null,
             tint = iconTint,
         )
 
@@ -1905,7 +1792,7 @@ private sealed interface CancelTransferTarget {
 }
 
 @Composable
-private fun RenameDialog(
+private fun RenameSheet(
     title: String,
     label: String,
     hint: String,
@@ -1915,24 +1802,27 @@ private fun RenameDialog(
     onConfirm: () -> Unit,
     strings: com.notes.notes.core.AppStrings,
 ) {
-    NotesAlertDialog(
+    NotesModalBottomSheet(
         onDismissRequest = onDismiss,
-        confirmButton = { Button(onClick = onConfirm) { Text(strings.common.confirm) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(strings.common.cancel) } },
-        title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(label) },
-                    singleLine = true,
-                )
-                Text(hint, style = MaterialTheme.typography.bodySmall)
+        footer = {
+            FlowRow(
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+            ) {
+                SheetAction(strings.common.cancel, onDismiss, style = SheetActionStyle.Quiet)
+                SheetAction(strings.common.confirm, onConfirm, style = SheetActionStyle.Primary)
             }
         },
-    )
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.titleLarge)
+            NotesField(value = value, onValueChange = onValueChange, label = label)
+            Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 
 @Composable
@@ -2125,48 +2015,21 @@ private fun downloadedFileMetadata(file: DownloadedFileEntry, language: AppLangu
     return pieces.joinToString("\n")
 }
 
-private fun fileMetadata(file: FileEntry): String {
-    val pieces = buildList {
-        if (file.type.isNotBlank()) add(file.type.uppercase())
-        if (file.creationTime.isNotBlank()) add(file.creationTime)
-        if (file.lastModifiedTime.isNotBlank()) add(file.lastModifiedTime)
-    }
-    return pieces.joinToString("\n")
-}
-
 @Composable
-private fun fileVisual(file: FileEntry): Pair<ImageVector, Color> = when (file.type.lowercase()) {
-    "pdf" -> Icons.Outlined.PictureAsPdf to MaterialTheme.colorScheme.error
-    "md" -> Icons.AutoMirrored.Outlined.Article to MaterialTheme.colorScheme.primary
-    else -> Icons.Outlined.Description to MaterialTheme.colorScheme.onSurfaceVariant
-}
-
-@Composable
-private fun transferFileVisual(
-    fileName: String,
-): Pair<ImageVector, Color> {
-    val extension = fileName
-        .substringAfterLast('.', missingDelimiterValue = "")
-        .lowercase()
-
-    return when (extension) {
-        "pdf" ->
-            Icons.Outlined.PictureAsPdf to MaterialTheme.colorScheme.error
-
-        "md",
-        "markdown" ->
-            Icons.AutoMirrored.Outlined.Article to MaterialTheme.colorScheme.primary
-
-        else ->
-            Icons.Outlined.Description to MaterialTheme.colorScheme.onSurfaceVariant
+private fun fileVisual(type: String): Pair<ImageVector, Color> {
+    val dark = MaterialTheme.colorScheme.surface.luminance() < .5f
+    return when (type.lowercase()) {
+        "pdf" -> Icons.Outlined.PictureAsPdf to if (dark) Color(0xFFEDBB87) else Color(0xFF92602B)
+        "md", "markdown" -> Icons.AutoMirrored.Outlined.Article to if (dark) Color(0xFF8DCDDB) else Color(0xFF256B77)
+        "xls", "xlsx", "csv" -> Icons.Outlined.GridOn to if (dark) Color(0xFF9ACCB4) else Color(0xFF336F56)
+        "ppt", "pptx" -> Icons.Outlined.Slideshow to if (dark) Color(0xFFE5A79A) else Color(0xFF935141)
+        "doc", "docx" -> Icons.Outlined.Description to if (dark) Color(0xFFBCB0EA) else Color(0xFF685391)
+        else -> Icons.Outlined.Description to MaterialTheme.colorScheme.onSurfaceVariant
     }
 }
 
 @Composable
-private fun downloadedFileVisual(
-    file: DownloadedFileEntry,
-): Pair<ImageVector, Color> =
-    transferFileVisual(file.name)
+private fun transferFileVisual(fileName: String) = fileVisual(fileName.substringAfterLast('.', ""))
 
 private fun openDownloadedFile(
     context: android.content.Context,

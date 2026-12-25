@@ -1,17 +1,21 @@
 package com.notes.notes.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.notes.notes.core.AppStrings
 import com.notes.notes.core.AppTab
 import com.notes.notes.ui.theme.LocalNotesExtraColors
+import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 
 @Immutable
@@ -40,6 +44,7 @@ fun BottomBarLayout(
     content: @Composable (Dp) -> Unit,
 ) {
     val source = rememberHazeState()
+    val railBackdrop = rememberHazeState()
     val density = LocalDensity.current
     val bottom = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
     val keyboard = WindowInsets.ime.getBottom(density) > 0
@@ -56,21 +61,33 @@ fun BottomBarLayout(
                 screenBottomGap = 4.dp, contentSeparationGap = 6.dp,
             ) else metrics
             val reserve = if (show) actual.reservedContentSpace() else 0.dp
-            content(reserve + bottomInset)
+            // A stationary source spans the pager, independent of the active page's own
+            // toolbar source. Neither the rail nor its lens can feed back into this capture.
+            val capture = show && !LocalHighContrast.current
+            Box(Modifier.fillMaxSize().then(if (capture) Modifier.hazeSource(railBackdrop) else Modifier)) {
+                content(reserve + bottomInset)
+            }
             if (show) {
-                if (currentTab != AppTab.READING) {
-                    Box(
+                val fade = animateFloatAsState(
+                    if (currentTab == AppTab.READING) 0f else 1f,
+                    animationSpec = tween(if (LocalMotionEnabled.current) 125 else 0),
+                    label = "bottom-content-fade",
+                )
+                Box(
+                    Modifier.align(Alignment.BottomCenter)
+                        .fillMaxWidth().height(reserve + bottomInset)
+                        .graphicsLayer { alpha = fade.value }
+                        .background(Brush.verticalGradient(listOf(
+                            paper.copy(alpha = 0f), paper.copy(alpha = .38f), paper.copy(alpha = .91f),
+                        ))),
+                )
+                CompositionLocalProvider(LocalGlassSource provides railBackdrop) {
+                    LiquidGlassBottomBar(
+                        currentTab, onSelectTab, strings, actual,
                         Modifier.align(Alignment.BottomCenter)
-                            .fillMaxWidth().height(reserve + bottomInset)
-                            .background(Brush.verticalGradient(listOf(
-                                paper.copy(alpha = 0f), paper.copy(alpha = .38f), paper.copy(alpha = .91f),
-                            ))),
+                            .padding(bottom = bottomInset + actual.screenBottomGap).notesArrival(bottom = true),
                     )
                 }
-                LiquidGlassBottomBar(
-                    currentTab, onSelectTab, strings, actual,
-                    Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset + actual.screenBottomGap).notesArrival(bottom = true),
-                )
             }
         }
     }
