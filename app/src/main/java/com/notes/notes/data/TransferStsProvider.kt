@@ -93,6 +93,7 @@ class TransferStsCredentialProvider(
 
     private fun requestTicket(): OssStsToken = runBlocking {
         backendService.requestOssSts(
+            objectKey = transfer.objectKey,
             accessToken = accessToken,
             pathString = transfer.pathString,
             filename = transfer.displayName,

@@ -123,6 +123,10 @@ class NotesBackendService {
         ensureBusinessSuccess(json)
     }
 
+    suspend fun logout(accessToken: String) {
+        ensureBusinessSuccess(requestJson("/api/user/logout/", "POST", bearerToken = accessToken))
+    }
+
     suspend fun logoutAll(accessToken: String) {
         val json = requestJson(
             path = "/api/user/logout-all/",
@@ -336,6 +340,7 @@ class NotesBackendService {
         parentId: Long,
         language: AppLanguage,
         usage: String,
+        objectKey: String,
     ): OssStsToken {
         val json = requestJson(
             path = "/api/oss/sts/",
@@ -347,12 +352,18 @@ class NotesBackendService {
                 "parent_id" to parentId.toString(),
                 "language" to language.code,
                 "usage" to usage,
+                "upload_protocol" to "2",
+                "object_key" to objectKey,
             ),
         )
         val message = json.optString("error_message")
         if (message != "success" && message != "same_file_name") {
             throw NotesServiceException.Business(message.ifBlank { "Unknown error" })
         }
+        val key = json.optString("objectKey")
+        if (!Regex("stage/[1-9][0-9]*/[0-9a-f]{32}").matches(key) ||
+            (objectKey.isNotEmpty() && key != objectKey)
+        ) throw NotesServiceException.Business("Invalid upload target")
         return OssStsToken(
             overwriteSameName = message == "same_file_name",
             region = json.optString("region"),
@@ -360,7 +371,7 @@ class NotesBackendService {
             accessKeyId = json.optString("accessKeyId"),
             accessKeySecret = json.optString("accessKeySecret"),
             securityToken = json.optString("securityToken"),
-            objectKey = json.optString("objectKey"),
+            objectKey = key,
             expiration = parseExpiration(json.optString("expiration")),
         )
     }
@@ -369,6 +380,7 @@ class NotesBackendService {
         accessToken: String,
         pathString: String,
         filename: String,
+        objectKey: String,
         parentId: Long,
         language: AppLanguage,
     ) {
@@ -379,11 +391,16 @@ class NotesBackendService {
             form = mapOf(
                 "string_of_path" to pathString,
                 "filename" to filename,
+                "object_key" to objectKey,
                 "parent_id" to parentId.toString(),
                 "language" to language.code,
             ),
         )
-        ensureBusinessSuccess(json)
+        // Only an explicit terminal response may release a completed upload.
+        if (json.optString("error_code") == "rejected") {
+            throw NotesServiceException.Business(json.optString("error_message"))
+        }
+        if (json.optString("error_message") != "success") throw NotesServiceException.Parse("")
     }
 
     suspend fun downloadText(url: String): String = withContext(Dispatchers.IO) {
@@ -750,10 +767,12 @@ class NotesBackendService {
         } else {
             URL("$baseUrl$path")
         }
+        require(targetUrl.protocol == "https" && targetUrl.userInfo == null)
         return (targetUrl.openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
             requestMethod = method
             connectTimeout = 15_000
-            readTimeout = 30_000
+            readTimeout = if (path == "/api/file/insert/") 180_000 else 30_000
             setRequestProperty("Accept", "application/json")
             if (!bearerToken.isNullOrBlank()) {
                 setRequestProperty("Authorization", "Bearer $bearerToken")

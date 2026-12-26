@@ -1401,6 +1401,7 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
 
                             val ticket =
                                 backendService.requestOssSts(
+                                    objectKey = transfer.objectKey,
                                     accessToken = accessToken,
                                     pathString = transfer.pathString,
                                     filename = transfer.displayName,
@@ -2256,13 +2257,12 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
      *
      * A transfer owned by another account is never projected into the UI and never mutated, its
      * record and OSS checkpoint included; it stays isolated until its owner signs in again, or until
-     * an explicit logout for that owner removes it. Records without an owner key come from an older
-     * app version and belong to whoever is signed in.
+     * an explicit logout for that owner removes it. Legacy ownerless records stay isolated.
      */
     private fun isOwnedByActiveSession(accountKey: String): Boolean {
         val session = _uiState.value.session
         if (!session.isLoggedIn || session.username.isBlank()) return false
-        return accountKey.isBlank() || accountKey == session.username
+        return accountKey == session.username
     }
 
     /** Records the active session owns, i.e. the only ones it is allowed to act on. */
@@ -2271,9 +2271,12 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
 
     private suspend fun currentAccessToken(): String? {
         val stored = runCatching { preferencesStore.preferences.first() }.getOrNull()
-        val storedToken = stored?.savedAccessToken.orEmpty()
-        if (storedToken.isNotBlank()) return storedToken
-        return _uiState.value.session.accessToken.takeIf { it.isNotBlank() }
+        val session = _uiState.value.session
+        if (!session.isLoggedIn || session.username.isBlank()) return null
+        if (stored != null && stored.savedUsername == session.username && stored.savedAccessToken.isNotBlank()) {
+            return stored.savedAccessToken
+        }
+        return session.accessToken.takeIf { it.isNotBlank() }
     }
 
     /**
@@ -3629,8 +3632,21 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
 
     fun logout() {
         viewModelScope.launch {
+            val token = activeSession()?.accessToken
             preferencesStore.clearCredentials()
             resetSessionAndContent()
+            // Finish best-effort multipart cancellation before revoking the departing token.
+            if (!token.isNullOrBlank()) {
+                try {
+                    backendService.logout(token)
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (error: Exception) {
+                    if (error !is NotesServiceException.Http || error.statusCode != 401) {
+                        sendThrowableMessage(error)
+                    }
+                }
+            }
         }
     }
     fun logoutAll() {
@@ -3791,9 +3807,7 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
         return transferStore
             .uploadsOnce()
             .any { transfer ->
-                transfer.accountKey.isBlank() ||
-                        transfer.accountKey ==
-                        session.username
+                transfer.accountKey == session.username
             }
     }
 
@@ -4409,6 +4423,7 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
                             try {
                                 val ticket =
                                     backendService.requestOssSts(
+                                        objectKey = transfer.objectKey,
                                         accessToken =
                                             departingAccessToken,
                                         pathString =
@@ -4560,11 +4575,10 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
     /**
      * True when a record belongs to the session that is being ended.
      *
-     * Ownerless records come from an older app version and are cleaned up together with the account
-     * that is currently active, because nothing else can attribute or recover them.
+     * Never assign an ownerless legacy record to the departing user.
      */
     private fun belongsToDepartingAccount(accountKey: String, departingAccount: String): Boolean =
-        accountKey.isBlank() || accountKey == departingAccount
+        accountKey.isNotBlank() && accountKey == departingAccount
 
     private fun cancelReadingPreviewLoad() {
         /*

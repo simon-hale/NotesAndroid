@@ -18,6 +18,7 @@ import com.alibaba.sdk.android.oss.model.AbortMultipartUploadRequest
 import com.alibaba.sdk.android.oss.model.MultipartUploadRequest
 import com.alibaba.sdk.android.oss.model.PutObjectRequest
 import com.alibaba.sdk.android.oss.model.ResumableUploadRequest
+import com.alibaba.sdk.android.oss.signer.SignVersion
 import com.notes.notes.core.DownloadedFileEntry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -694,12 +695,10 @@ class FileTransferRepository(
     }
 
     private fun createOssClient(ticket: OssStsToken, credentialProvider: OSSCredentialProvider): OSS {
-        val endpoint = if (ticket.region.startsWith("http")) {
-            ticket.region
-        } else {
-            "https://${ticket.region}.aliyuncs.com"
-        }
+        require(ticket.region.matches(Regex("oss-[a-z0-9]+(?:-[a-z0-9]+)*"))) { "Invalid OSS region" }
+        val endpoint = "https://${ticket.region}.aliyuncs.com"
         val configuration = ClientConfiguration().apply {
+            signVersion = SignVersion.V4
             connectionTimeout = REQUEST_TIMEOUT_MILLIS
             socketTimeout = REQUEST_TIMEOUT_MILLIS
             // The SDK retries transient failures (network errors and 5xx) per request.
@@ -707,7 +706,9 @@ class FileTransferRepository(
             maxConcurrentRequest = PARALLEL_PART_COUNT
             maxConcurrentRequestsPerHost = PARALLEL_PART_COUNT
         }
-        return OSSClient(context, endpoint, credentialProvider, configuration)
+        return OSSClient(context, endpoint, credentialProvider, configuration).apply {
+            setRegion(ticket.region.removePrefix("oss-"))
+        }
     }
 
     companion object {

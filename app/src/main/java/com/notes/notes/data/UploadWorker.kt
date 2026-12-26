@@ -106,7 +106,7 @@ class UploadWorker(
             // Pause/delete: resumable state has already been handled by the owner of the action.
             throw cancellation
         } catch (throwable: Throwable) {
-            Log.w(TAG, "Upload failed for ${transfer.displayName}", throwable)
+            Log.w(TAG, "Upload failed: ${throwable.javaClass.simpleName}")
             Result.success(failureData(transfer, null, throwable))
         }
     }
@@ -115,24 +115,19 @@ class UploadWorker(
      * `METADATA_PENDING`: the object is already complete in OSS, only the backend row is missing.
      * The file must never be uploaded again from this state.
      */
-    private suspend fun finalizeMetadata(
-        transfer: UploadTransfer,
-        accessToken: String,
-    ): Result {
-        // The OSS object already exists. This step is only a short backend metadata request, so there is
-        // no need to promote it to another long-running foreground transfer.
+    private suspend fun finalizeMetadata(transfer: UploadTransfer, accessToken: String): Result {
         try {
             uploadMetadata(transfer, accessToken)
         } catch (cancellation: CancellationException) {
             throw cancellation
-        } catch (throwable: Throwable) {
-            Log.w(TAG, "Metadata insert failed for ${transfer.displayName}; retrying", throwable)
-
-            // The backend insert path is idempotent/convergent. Keep METADATA_PENDING persisted and let
-            // WorkManager retry with backoff rather than exposing another UI action.
+        } catch (rejected: NotesServiceException.Business) {
+            // The server explicitly retired this ticket. Release only this local recovery record.
+            completeTransfer(transfer)
+            return Result.success(failureData(transfer, null, rejected))
+        } catch (failure: Exception) {
+            Log.w(TAG, "Metadata registration will retry: ${failure.javaClass.simpleName}")
             return Result.retry()
         }
-
         completeTransfer(transfer)
         return Result.success(resultData(transfer, OUTCOME_SUCCESS))
     }
@@ -160,6 +155,7 @@ class UploadWorker(
         setProgress(progress.toWorkData())
 
         val ticket = backendService.requestOssSts(
+            objectKey = transfer.objectKey,
             accessToken = accessToken,
             pathString = transfer.pathString,
             filename = transfer.displayName,
@@ -242,23 +238,7 @@ class UploadWorker(
 // Multipart is complete, therefore its local checkpoint is no longer useful.
         transferRepository.deleteCheckpointDirectory(checkpointDirectory)
 
-        try {
-            uploadMetadata(persisted, accessToken)
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (throwable: Throwable) {
-            Log.w(
-                TAG,
-                "Metadata insert failed for ${persisted.displayName}; retrying metadata only",
-                throwable,
-            )
-
-            // The object is already complete. Never restart OSS upload from here.
-            return Result.retry()
-        }
-
-        completeTransfer(persisted)
-        return Result.success(resultData(persisted, OUTCOME_SUCCESS))
+        return finalizeMetadata(persisted, accessToken)
     }
 
     private suspend fun uploadWithProgress(
@@ -355,6 +335,7 @@ class UploadWorker(
 
     private suspend fun uploadMetadata(transfer: UploadTransfer, accessToken: String) {
         backendService.insertFileInfo(
+            objectKey = transfer.objectKey,
             accessToken = accessToken,
             pathString = transfer.pathString,
             filename = transfer.displayName,
@@ -371,6 +352,7 @@ class UploadWorker(
     private suspend fun discardTransfer(transfer: UploadTransfer, accessToken: String) {
         try {
             val ticket = backendService.requestOssSts(
+                objectKey = transfer.objectKey,
                 accessToken = accessToken,
                 pathString = transfer.pathString,
                 filename = transfer.displayName,

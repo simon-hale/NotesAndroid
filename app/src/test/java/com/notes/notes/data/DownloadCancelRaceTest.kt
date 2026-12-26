@@ -22,8 +22,6 @@ import org.junit.Test
  */
 class DownloadCancelRaceTest {
 
-    private val now = 20_000L
-
     private fun storedTransfer(
         phase: DownloadPhase = DownloadPhase.TRANSFERRING,
     ) = DownloadTransfer(
@@ -42,7 +40,7 @@ class DownloadCancelRaceTest {
     )
 
     private fun ringOf(task: DownloadTaskProgress) =
-        DownloadRoundProgress().reduce(listOf(task), now).ring
+        DownloadRoundProgress().reduce(listOf(task)).ring
 
     @Test
     fun `a real error while the transfer is running still becomes a failure`() {

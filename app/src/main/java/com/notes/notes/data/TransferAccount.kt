@@ -23,7 +23,7 @@ data class TransferAccountSnapshot(
      * item's own owner key and its fallback token become the only authority (see [accessTokenFor]).
      */
     fun owns(accountKey: String): Boolean = when {
-        accountKey.isBlank() -> true
+        accountKey.isBlank() -> false
         username.isBlank() -> true
         else -> accountKey == username
     }
@@ -40,9 +40,9 @@ data class TransferAccountSnapshot(
         transferAccountKey: String,
         workAccountKey: String,
     ): String {
-        if (accessToken.isNotBlank()) return accessToken
-        if (transferAccountKey.isBlank()) return fallback
-        return if (transferAccountKey == workAccountKey) fallback else ""
+        if (!owns(transferAccountKey) || transferAccountKey != workAccountKey) return ""
+        if (username.isNotBlank() && accessToken.isNotBlank()) return accessToken
+        return fallback
     }
 }
 

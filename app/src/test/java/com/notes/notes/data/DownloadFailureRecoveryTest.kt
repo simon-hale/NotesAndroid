@@ -21,8 +21,6 @@ import java.io.IOException
  */
 class DownloadFailureRecoveryTest {
 
-    private val now = 10_000L
-
     private fun storedTransfer(
         phase: DownloadPhase = DownloadPhase.TRANSFERRING,
     ) = DownloadTransfer(
@@ -94,7 +92,7 @@ class DownloadFailureRecoveryTest {
         val task = chain.roundTask(hasLiveWork = false)
         assertFalse(task.active)
 
-        val ring = DownloadRoundProgress().reduce(listOf(task), now).ring
+        val ring = DownloadRoundProgress().reduce(listOf(task)).ring
         assertNotEquals(DownloadRingMode.PAUSED, ring.mode)
         assertEquals(DownloadRingMode.HIDDEN, ring.mode)
     }
@@ -134,7 +132,7 @@ class DownloadFailureRecoveryTest {
         assertFalse(task.active)
         assertEquals(
             DownloadRingMode.PAUSED,
-            DownloadRoundProgress().reduce(listOf(task), now).ring.mode,
+            DownloadRoundProgress().reduce(listOf(task)).ring.mode,
         )
     }
 
@@ -181,7 +179,7 @@ class DownloadFailureRecoveryTest {
         chain.attemptFailed()
 
         val round = DownloadRoundProgress()
-        val whileFailed = round.reduce(listOf(chain.roundTask(hasLiveWork = false)), now)
+        val whileFailed = round.reduce(listOf(chain.roundTask(hasLiveWork = false)))
         assertEquals(DownloadRingMode.HIDDEN, whileFailed.ring.mode)
         assertNotEquals(DownloadRingMode.PAUSED, whileFailed.ring.mode)
 
@@ -189,7 +187,6 @@ class DownloadFailureRecoveryTest {
         chain.retried()
         val afterRetry = round.reduce(
             listOf(chain.roundTask(hasLiveWork = false, withinEnqueueGrace = true)),
-            now,
         )
 
         assertEquals(DownloadRingMode.DETERMINATE, afterRetry.ring.mode)
