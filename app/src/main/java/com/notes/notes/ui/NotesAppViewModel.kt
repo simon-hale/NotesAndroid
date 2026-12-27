@@ -99,6 +99,11 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
     private val messageChannel = Channel<UiMessage>(capacity = Channel.BUFFERED)
     val messages = messageChannel.receiveAsFlow()
     private var latestDiskRequestToken = 0L
+    internal val library = FileLibrary(
+        scope = viewModelScope, service = backendService, state = { _uiState.value },
+        message = { toUserMessage(it) }, success = ::sendSuccessMessage,
+        locate = ::locateFile, refresh = ::refreshCurrentDirectory,
+    )
     private val downloadedFilesMutex = Mutex()
 
     /** Last lifecycle state seen for every observed upload work, keyed by WorkManager id. */
@@ -735,27 +740,13 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun deleteFile(
-        file: FileEntry,
-    ) {
+    fun moveToTrash(file: FileEntry) {
         viewModelScope.launch {
-            val session =
-                activeSession()
-                    ?: return@launch
-
+            val session = activeSession() ?: return@launch
             runCatching {
-                backendService
-                    .deleteFile(
-                        accessToken =
-                            session.accessToken,
-                        fileId =
-                            file.id,
-                        language =
-                            uiState.value
-                                .settings
-                                .language,
-                    )
+                backendService.moveToTrash(session.accessToken, file, uiState.value.settings.language)
             }.onSuccess {
+                if (session != uiState.value.session) return@onSuccess
                 val readingBeforeDelete =
                     _uiState.value
                         .reading
@@ -865,17 +856,13 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
 
                 refreshCurrentDirectory()
 
-                sendSuccessMessage(
-                    strings()
-                        .fileDisk
-                        .deleted
-                )
+                sendSuccessMessage(if (uiState.value.settings.language == AppLanguage.ZH_CN)
+                    "已移至回收站" else "Moved to Trash")
             }.onFailure {
-                    throwable ->
-
-                sendThrowableMessage(
-                    throwable
-                )
+                if (session == uiState.value.session) {
+                    sendThrowableMessage(it)
+                    refreshCurrentDirectory()
+                }
             }
         }
     }
@@ -3929,6 +3916,23 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(bootstrapping = false) }
     }
 
+    private suspend fun locateFile(parent: Long, file: Long, session: SessionState): Boolean {
+        val listing = backendService.loadDirectory(session.accessToken, parent, _uiState.value.settings.language)
+        if (session != _uiState.value.session || listing.paths.lastOrNull()?.id != parent ||
+            listing.files.none { it.id == file }) return false
+        val token = ++latestDiskRequestToken
+        val disk = _uiState.value.disk
+        updateDirectoryState(listing.paths, listing, disk.directorySortDirection,
+            disk.sortKey, disk.sortDirection, token, file)
+        return isActiveDiskRequest(token) && session == _uiState.value.session
+    }
+
+    internal fun clearLocatedFile(id: Long) {
+        _uiState.update { state ->
+            if (state.disk.locatedFileId == id) state.copy(disk = state.disk.copy(locatedFileId = null)) else state
+        }
+    }
+
     private suspend fun loadDiskPage(
         target: DiskTarget,
         showLoading: Boolean,
@@ -3945,6 +3949,7 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
                 if (!isActiveDiskRequest(requestToken)) return@onSuccess
                 updateDirectoryState(
                     paths = result.paths,
+                    requestToken = requestToken,
                     listing = result.listing,
                     preserveDirectorySortDirection = _uiState.value.disk.directorySortDirection,
                     preserveSortKey = _uiState.value.disk.sortKey,
@@ -4017,7 +4022,7 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
                 )
             }.map { listing ->
                 LoadedDiskPage(
-                    paths = target.displayedPaths,
+                    paths = listing.paths.ifEmpty { target.displayedPaths },
                     listing = listing,
                 )
             }
@@ -4052,6 +4057,7 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
     private fun currentRootPath(): PathSegment? = _uiState.value.disk.paths.firstOrNull()?.takeIf { it.level == 0 }
 
     private fun invalidateDiskRequests() {
+        library.reset()
         latestDiskRequestToken++
     }
 
@@ -4076,6 +4082,7 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
     )
 
     private suspend fun applySortState(sortKey: SortKey, sortDirection: SortDirection) {
+        val token = latestDiskRequestToken
         val state = _uiState.value
         val nextDirectorySort = if (sortKey == SortKey.NAME) sortDirection else state.disk.directorySortDirection
         val sorted = withContext(Dispatchers.Default) {
@@ -4088,6 +4095,7 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
                 language = state.settings.language,
             )
         }
+        if (!isActiveDiskRequest(token) || _uiState.value.disk.files !== state.disk.files) return
         _uiState.update {
             it.copy(
                 disk = it.disk.copy(
@@ -4107,6 +4115,8 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
         preserveDirectorySortDirection: SortDirection,
         preserveSortKey: SortKey,
         preserveSortDirection: SortDirection,
+        requestToken: Long,
+        locatedId: Long? = null,
     ) {
         val language = _uiState.value.settings.language
         val sorted = withContext(Dispatchers.Default) {
@@ -4119,6 +4129,7 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
                 language = language,
             )
         }
+        if (!isActiveDiskRequest(requestToken)) return
         val statusMessage = when {
             listing.directories.isEmpty() && listing.files.isEmpty() -> strings().fileDisk.directoryEmpty
             else -> ""
@@ -4129,6 +4140,7 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
                     isLoading = false,
                     errorMessage = "",
                     statusMessage = statusMessage,
+                    locatedFileId = locatedId,
                     paths = paths,
                     directories = sorted.first,
                     files = sorted.second,

@@ -23,6 +23,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
@@ -70,17 +72,24 @@ fun NotesAlertDialog(
 fun NotesModalBottomSheet(
     onDismissRequest: () -> Unit,
     scrollKey: Any? = Unit,
+    scrollBody: Boolean = true,
+    allowDismiss: Boolean = true,
     footer: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val extraColors = LocalNotesExtraColors.current
     // The measured child sets the open height. A second half-height anchor would crop medium lists.
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val dismissible = rememberUpdatedState(allowDismiss)
+    val state = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { it != SheetValue.Hidden || dismissible.value },
+    )
     val scope = rememberCoroutineScope()
     val shape = RoundedCornerShape(30.dp)
     val closeLabel = notesLabel("关闭", "Dismiss")
     val scroll = key(scrollKey) { rememberScrollState() }
     fun hide() {
+        if (!dismissible.value) return
         scope.launch {
             state.hide()
             if (!state.isVisible) onDismissRequest()
@@ -126,7 +135,8 @@ fun NotesModalBottomSheet(
                     )
                 }
                 // fill=false lets short content wrap. Only the body scrolls below the fixed handle.
-                Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(scroll)) {
+                val body = Modifier.fillMaxWidth().weight(1f, fill = false)
+                Column(if (scrollBody) body.verticalScroll(scroll) else body) {
                     content()
                     if (!pinActions) footer?.invoke()
                 }

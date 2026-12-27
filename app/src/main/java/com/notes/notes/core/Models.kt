@@ -94,6 +94,7 @@ data class FileEntry(
     val type: String,
     val creationTime: String,
     val lastModifiedTime: String,
+    val revision: String = "",
 )
 
 @Immutable
@@ -128,6 +129,7 @@ enum class DownloadDrawerIndicator {
 
 @Immutable
 data class DiskScreenState(
+    val locatedFileId: Long? = null,
     val isLoading: Boolean = false,
     val paths: List<PathSegment> = emptyList(),
     val directories: List<DirectoryEntry> = emptyList(),

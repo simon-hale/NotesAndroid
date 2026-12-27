@@ -47,6 +47,8 @@ import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Slideshow
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.UploadFile
@@ -138,6 +140,15 @@ fun DiskScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val listState = rememberLazyListState()
     val landscape = isLandscapeWindow()
+    LaunchedEffect(uiState.disk.locatedFileId) {
+        val id = uiState.disk.locatedFileId ?: return@LaunchedEffect
+        val index = uiState.disk.files.indexOfFirst { it.id == id }
+        if (index >= 0) {
+            listState.scrollToItem(uiState.disk.directories.size + index)
+            kotlinx.coroutines.delay(3200)
+        }
+        viewModel.clearLocatedFile(id)
+    }
     var sortSheetVisible by rememberSaveable { mutableStateOf(false) }
     var uploadSheetVisible by rememberSaveable { mutableStateOf(false) }
     var downloadTransfersSheetVisible by rememberSaveable { mutableStateOf(false) }
@@ -231,11 +242,19 @@ fun DiskScreen(
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                             Row(
                                 Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 ActionChip(Icons.Outlined.UploadFile, { uploadSheetVisible = true }, strings.fileDisk.openUploadDialog)
+                                ActionChip(Icons.Outlined.Search, {
+                                    if (uiState.session.isLoggedIn) viewModel.library.open(true)
+                                    else viewModel.setCurrentTab(AppTab.ACCOUNT)
+                                }, notesLabel("搜索文件", "Search files"))
                                 ActionChip(Icons.Outlined.SwapVert, { sortSheetVisible = true }, strings.fileDisk.sortOptionsTitle)
+                                ActionChip(Icons.Outlined.DeleteOutline, {
+                                    if (uiState.session.isLoggedIn) viewModel.library.open(false)
+                                    else viewModel.setCurrentTab(AppTab.ACCOUNT)
+                                }, notesLabel("回收站", "Trash"))
                                 ActionChip(Icons.Outlined.Refresh, viewModel::refreshCurrentDirectory, strings.fileDisk.refreshDirectory)
                             }
                         }
@@ -454,7 +473,7 @@ fun DiskScreen(
                                 FileCard(
                                     file =
                                         file,
-                                    selected =
+                                    selected = uiState.disk.locatedFileId == file.id ||
                                         uiState.reading
                                             .selectedFile
                                             ?.id ==
@@ -489,6 +508,10 @@ fun DiskScreen(
                 }
             }
         }
+    }
+
+    if (uiState.session.isLoggedIn && uiState.currentTab == AppTab.DISK) {
+        FileLibraryPanel(viewModel.library)
     }
 
     if (sortSheetVisible) {
@@ -675,12 +698,13 @@ fun DiskScreen(
 
     deleteFileTarget?.let { file ->
         DeleteDialog(
-            title = strings.fileDisk.deleteFile,
+            title = notesLabel("移至回收站", "Move to Trash"),
             description = strings.fileDisk.deleteFilePrompt,
+            reversible = true,
             targetName = file.name,
             onDismiss = { deleteFileTarget = null },
             onConfirm = {
-                viewModel.deleteFile(file)
+                viewModel.moveToTrash(file)
                 deleteFileTarget = null
             },
             strings = strings,
@@ -1830,6 +1854,7 @@ private fun RenameSheet(
 
 @Composable
 private fun DeleteDialog(
+    reversible: Boolean = false,
     title: String,
     description: String,
     targetName: String,
@@ -1845,7 +1870,7 @@ private fun DeleteDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(description)
-                Text(strings.fileDisk.deleteDialogWarning, style = MaterialTheme.typography.bodySmall)
+                if (!reversible) Text(strings.fileDisk.deleteDialogWarning, style = MaterialTheme.typography.bodySmall)
                 Text(targetName, style = MaterialTheme.typography.titleMedium)
             }
         },

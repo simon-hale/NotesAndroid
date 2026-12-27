@@ -4,6 +4,7 @@ import com.notes.notes.BuildConfig
 import com.notes.notes.core.AppLanguage
 import com.notes.notes.core.DirectoryEntry
 import com.notes.notes.core.FileEntry
+import com.notes.notes.core.PathSegment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -30,7 +31,22 @@ import java.time.ZoneOffset
 data class DirectoryListing(
     val directories: List<DirectoryEntry>,
     val files: List<FileEntry>,
+    val paths: List<PathSegment> = emptyList(),
 )
+
+internal data class FileHit(
+    val id: Long,
+    val name: String,
+    val revision: String,
+    val parentId: Long?,
+    val path: String,
+    val originalPath: String,
+    val deletedAt: String,
+    val fuzzy: Boolean,
+)
+
+internal data class FilePage(val items: List<FileHit>, val next: String)
+internal data class RestoredFile(val parentId: Long, val name: String)
 
 data class RootDirectoryResult(
     val rootId: Long,
@@ -299,17 +315,48 @@ class NotesBackendService {
         ensureBusinessSuccess(json)
     }
 
-    suspend fun deleteFile(accessToken: String, fileId: Long, language: AppLanguage) {
+    private suspend fun fileAction(
+        path: String, token: String, id: Long, revision: String, language: AppLanguage,
+    ): JSONObject = requestJson(
+        path = path, method = "POST", bearerToken = token,
+        form = mapOf("id" to id.toString(), "revision" to revision, "language" to language.code),
+    ).also { ensureBusinessSuccess(it) }
+
+    internal suspend fun moveToTrash(token: String, file: FileEntry, language: AppLanguage) {
+        fileAction("/api/file/trash/", token, file.id, file.revision, language)
+    }
+
+    internal suspend fun purge(token: String, item: FileHit, language: AppLanguage) {
+        fileAction("/api/file/delete/", token, item.id, item.revision, language)
+    }
+
+    internal suspend fun restore(token: String, item: FileHit, language: AppLanguage): RestoredFile {
+        val json = fileAction("/api/file/restore/", token, item.id, item.revision, language)
+        return RestoredFile(json.getLong("parentId"), json.getString("name"))
+    }
+
+    internal suspend fun searchFiles(
+        token: String, language: AppLanguage, trash: Boolean, query: String, cursor: String,
+    ): FilePage {
         val json = requestJson(
-            path = "/api/file/delete/",
-            method = "POST",
-            bearerToken = accessToken,
+            path = "/api/file/search/", method = "POST", bearerToken = token,
             form = mapOf(
-                "id" to fileId.toString(),
-                "language" to language.code,
+                "language" to language.code, "scope" to if (trash) "trash" else "active",
+                "q" to query, "cursor" to cursor,
             ),
         )
         ensureBusinessSuccess(json)
+        val rows = json.getJSONArray("items")
+        val items = List(rows.length()) { index ->
+            val row = rows.getJSONObject(index)
+            FileHit(
+                id = row.getLong("id"), name = row.getString("name"), revision = row.getString("revision"),
+                parentId = if (trash) null else row.getLong("parentId"),
+                path = row.getString("path"), originalPath = row.optString("originalPath"),
+                deletedAt = row.optString("deletedAt"), fuzzy = row.optBoolean("fuzzy"),
+            )
+        }
+        return FilePage(items, json.getString("next"))
     }
 
     suspend fun getFilePreview(
@@ -847,6 +894,12 @@ class NotesBackendService {
     private fun JSONObject.toDirectoryListing(): DirectoryListing = DirectoryListing(
         directories = optJSONArray("directories").toDirectoryEntries(),
         files = optJSONArray("files").toFileEntries(),
+        paths = optJSONArray("paths")?.let { rows ->
+            List(rows.length()) { level ->
+                val row = rows.getJSONObject(level)
+                PathSegment(level, row.getLong("id"), row.getString("name"))
+            }
+        }.orEmpty(),
     )
 
     private fun JSONArray?.toDirectoryEntries(): List<DirectoryEntry> {
@@ -876,6 +929,7 @@ class NotesBackendService {
                         type = item.optString("type"),
                         creationTime = item.optString("creation_time"),
                         lastModifiedTime = item.optString("last_modified_time"),
+                        revision = item.optString("revision"),
                     )
                 )
             }
