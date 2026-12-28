@@ -275,6 +275,7 @@ class NotesBackendService {
         accessToken: String,
         parentId: Long,
         fileId: Long,
+        revision: String,
         newName: String,
         language: AppLanguage,
     ): String? {
@@ -285,6 +286,7 @@ class NotesBackendService {
             form = mapOf(
                 "parentId" to parentId.toString(),
                 "fileId" to fileId.toString(),
+                "revision" to revision,
                 "filenameNew" to newName,
                 "language" to language.code,
             ),

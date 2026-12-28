@@ -651,10 +651,12 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
                     accessToken = session.accessToken,
                     parentId = parent.id,
                     fileId = file.id,
+                    revision = file.revision,
                     newName = trimmed,
                     language = uiState.value.settings.language,
                 )
             }.onSuccess { warningMessage ->
+                if (session != uiState.value.session) return@onSuccess
                 refreshCurrentDirectory()
 
                 /*
@@ -717,7 +719,9 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
             }.onFailure { throwable ->
+                if (session != uiState.value.session) return@onFailure
                 sendThrowableMessage(throwable)
+                if (throwable is NotesServiceException.Business) refreshCurrentDirectory()
             }
         }
     }
