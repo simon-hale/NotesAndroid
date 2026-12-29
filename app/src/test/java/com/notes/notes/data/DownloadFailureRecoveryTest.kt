@@ -39,6 +39,25 @@ class DownloadFailureRecoveryTest {
     )
 
     @Test
+    fun `selecting a newer revision does not resume an older pinned download`() {
+        val transfer = storedTransfer(DownloadPhase.PAUSED).copy(revision = "9007199254740993")
+        assertTrue(transfer.conflictsWithRevision("9007199254740992"))
+        assertFalse(transfer.conflictsWithRevision(transfer.revision))
+        assertFalse(transfer.conflictsWithRevision(""))
+        assertFalse(storedTransfer().conflictsWithRevision("0"))
+    }
+
+    @Test
+    fun `a queued file retains its exact revision through retries`() {
+        val revision = "9007199254740993"
+        val chain = DownloadFailureChain(storedTransfer().copy(revision = revision))
+        chain.attemptPublishedProgress(downloadedBytes = 10, totalBytes = 20, etag = "v1")
+        chain.attemptFailed()
+        chain.retried()
+        assertEquals(revision, chain.record.revision)
+    }
+
+    @Test
     fun `a failed attempt keeps the newest bytes and becomes a terminal failure`() {
         val chain = DownloadFailureChain(storedTransfer())
 

@@ -12,6 +12,7 @@ import com.notes.notes.core.AppSettingsState
 import com.notes.notes.core.AppTab
 import com.notes.notes.core.DirectoryEntry
 import com.notes.notes.core.DiskScreenState
+import com.notes.notes.core.DiskLocation
 import com.notes.notes.core.DownloadPhase
 import com.notes.notes.core.DownloadRingState
 import com.notes.notes.core.DownloadTransfer
@@ -42,6 +43,7 @@ import com.notes.notes.core.DownloadDrawerIndicator
 import com.notes.notes.data.AppPreferencesStore
 import com.notes.notes.data.DirectoryListing
 import com.notes.notes.data.DownloadFailureOutcome
+import com.notes.notes.data.DownloadNames
 import com.notes.notes.data.DownloadRoundProgress
 import com.notes.notes.data.DownloadTaskProgress
 import com.notes.notes.data.DownloadWork
@@ -63,8 +65,11 @@ import com.notes.notes.data.UploadWorker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
@@ -102,9 +107,10 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
     internal val library = FileLibrary(
         scope = viewModelScope, service = backendService, state = { _uiState.value },
         message = { toUserMessage(it) }, success = ::sendSuccessMessage,
-        locate = ::locateFile, refresh = ::refreshCurrentDirectory,
+        locate = ::locateItem, refresh = ::refreshCurrentDirectory,
     )
     private val downloadedFilesMutex = Mutex()
+    private val downloadEnqueueMutex = Mutex()
 
     /** Last lifecycle state seen for every observed upload work, keyed by WorkManager id. */
     private val uploadWorkStates = mutableMapOf<UUID, WorkInfo.State>()
@@ -579,46 +585,33 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
         return releaseUploadCandidatePermission(candidate.uriString)
     }
 
-    fun createDirectory(name: String) {
+    fun createDirectory(name: String, onCreated: () -> Unit) {
+        if (uiState.value.disk.creatingDirectory) return
         viewModelScope.launch {
-            val strings = strings()
-            if (name.isBlank()) {
-                sendWarningMessage(strings.fileDisk.emptyText)
-                return@launch
-            }
-            if (name == "root" || name == "root_parent") {
-                sendWarningMessage(strings.fileDisk.invalidDirectoryName)
-                return@launch
-            }
             val session = activeSession() ?: return@launch
             val parent = currentPath() ?: return@launch
-            runCatching {
-                backendService.createDirectory(
-                    accessToken = session.accessToken,
-                    parentId = parent.id,
-                    name = name,
-                    language = uiState.value.settings.language,
-                )
-            }.onSuccess {
+            _uiState.update { it.copy(disk = it.disk.copy(creatingDirectory = true)) }
+            try {
+                backendService.createDirectory(session.accessToken, parent.id, name.trim(), uiState.value.settings.language)
+                if (session != uiState.value.session || parent.id != currentPath()?.id) return@launch
+                onCreated()
                 refreshCurrentDirectory()
-            }.onFailure { throwable ->
-                sendThrowableMessage(throwable)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                if (session == uiState.value.session) sendThrowableMessage(error)
+            } finally {
+                if (session == uiState.value.session) {
+                    _uiState.update { it.copy(disk = it.disk.copy(creatingDirectory = false)) }
+                }
             }
         }
     }
 
     fun renameDirectory(directory: DirectoryEntry, newName: String) {
         viewModelScope.launch {
-            val strings = strings()
             val trimmed = newName.trim()
-            if (trimmed.isBlank()) {
-                sendWarningMessage(strings.fileDisk.emptyText)
-                return@launch
-            }
-            if (trimmed == "root" || trimmed == "root_parent") {
-                sendWarningMessage(strings.fileDisk.invalidDirectoryName)
-                return@launch
-            }
+            if (trimmed == directory.name) return@launch
             val session = activeSession() ?: return@launch
             runCatching {
                 backendService.renameDirectory(
@@ -628,22 +621,19 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
                     language = uiState.value.settings.language,
                 )
             }.onSuccess {
+                if (session != uiState.value.session) return@onSuccess
                 refreshCurrentDirectory()
-                sendSuccessMessage(strings.fileDisk.renamed)
+                sendSuccessMessage(strings().fileDisk.renamed)
             }.onFailure { throwable ->
-                sendThrowableMessage(throwable)
+                if (session == uiState.value.session) sendThrowableMessage(throwable)
             }
         }
     }
 
     fun renameFile(file: FileEntry, newName: String) {
         viewModelScope.launch {
-            val strings = strings()
             val trimmed = newName.trim()
-            if (trimmed.isBlank()) {
-                sendWarningMessage(strings.fileDisk.emptyText)
-                return@launch
-            }
+            if (trimmed == file.name) return@launch
             val session = activeSession() ?: return@launch
             val parent = currentPath() ?: return@launch
             runCatching {
@@ -659,65 +649,17 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
                 if (session != uiState.value.session) return@onSuccess
                 refreshCurrentDirectory()
 
-                /*
-                 * Backend derives File.type from the renamed file extension as well.
-                 * Keep the Reading snapshot consistent immediately instead of waiting
-                 * for the asynchronously refreshed directory listing.
-                 */
-                val renamedType =
-                    trimmed.substringAfterLast(
-                        delimiter = '.',
-                        missingDelimiterValue = "null",
-                    )
-
+                val type = trimmed.substringAfterLast('.', "null").takeIf { it.length <= 20 } ?: "null"
+                fun renamed(entry: SelectedFile?) =
+                    if (entry?.id == file.id) entry.copy(name = trimmed, type = type) else entry
                 _uiState.update { state ->
-                    val reading = state.reading
-
-                    state.copy(
-                        reading =
-                            reading.copy(
-                                selectedFile =
-                                    reading.selectedFile
-                                        ?.takeIf {
-                                            it.id ==
-                                                    file.id
-                                        }
-                                        ?.copy(
-                                            name =
-                                                trimmed,
-                                            type =
-                                                renamedType,
-                                        )
-                                        ?: reading.selectedFile,
-                                displayedFile =
-                                    reading.displayedFile
-                                        ?.takeIf {
-                                            it.id ==
-                                                    file.id
-                                        }
-                                        ?.copy(
-                                            name =
-                                                trimmed,
-                                            type =
-                                                renamedType,
-                                        )
-                                        ?: reading.displayedFile,
-                            )
-                    )
+                    state.copy(reading = state.reading.copy(
+                        selectedFile = renamed(state.reading.selectedFile),
+                        displayedFile = renamed(state.reading.displayedFile),
+                    ))
                 }
-
-                if (
-                    warningMessage.isNullOrBlank()
-                ) {
-                    sendSuccessMessage(
-                        strings.fileDisk
-                            .renamed
-                    )
-                } else {
-                    sendWarningMessage(
-                        warningMessage
-                    )
-                }
+                if (warningMessage.isNullOrBlank()) sendSuccessMessage(strings().fileDisk.renamed)
+                else sendWarningMessage(warningMessage)
             }.onFailure { throwable ->
                 if (session != uiState.value.session) return@onFailure
                 sendThrowableMessage(throwable)
@@ -736,139 +678,68 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
                     language = uiState.value.settings.language,
                 )
             }.onSuccess {
+                if (session != uiState.value.session) return@onSuccess
                 refreshCurrentDirectory()
                 sendSuccessMessage(strings().fileDisk.deleted)
             }.onFailure { throwable ->
-                sendThrowableMessage(throwable)
+                if (session == uiState.value.session) sendThrowableMessage(throwable)
             }
         }
     }
 
-    fun moveToTrash(file: FileEntry) {
+    fun moveToTrash(files: List<FileEntry>) {
+        if (files.isEmpty() || uiState.value.disk.movingToTrash) return
         viewModelScope.launch {
             val session = activeSession() ?: return@launch
-            runCatching {
-                backendService.moveToTrash(session.accessToken, file, uiState.value.settings.language)
-            }.onSuccess {
-                if (session != uiState.value.session) return@onSuccess
-                val readingBeforeDelete =
-                    _uiState.value
-                        .reading
-
-                val affectsReading =
-                    readingBeforeDelete
-                        .selectedFile
-                        ?.id ==
-                            file.id ||
-                            readingBeforeDelete
-                                .displayedFile
-                                ?.id ==
-                            file.id
-
-                /*
-                 * Cancel only after the backend delete actually succeeded.
-                 * A failed delete should not unnecessarily terminate a valid
-                 * preview.
-                 */
-                if (
-                    affectsReading
-                ) {
-                    cancelReadingPreviewLoad()
+            val language = uiState.value.settings.language
+            val zh = language == AppLanguage.ZH_CN
+            _uiState.update { it.copy(disk = it.disk.copy(movingToTrash = true)) }
+            var moved = 0
+            try {
+                for (batch in files.chunked(200)) {
+                    if (sessionResetInProgress || uiState.value.session != session) return@launch
+                    backendService.moveToTrash(session.accessToken, batch, language)
+                    if (sessionResetInProgress || uiState.value.session != session) return@launch
+                    moved += batch.size
+                    clearTrashedPreview(batch.mapTo(hashSetOf()) { it.id })
                 }
-
-                val cacheFilesToDelete =
-                    if (
-                        readingBeforeDelete
-                            .displayedFile
-                            ?.id ==
-                        file.id
-                    ) {
-                        readingBeforeDelete
-                            .activeCacheFiles
-                    } else {
-                        emptyList()
-                    }
-
-                _uiState.update { state ->
-                    val reading =
-                        state.reading
-
-                    val deletedSelected =
-                        reading
-                            .selectedFile
-                            ?.id ==
-                                file.id
-
-                    val deletedDisplayed =
-                        reading
-                            .displayedFile
-                            ?.id ==
-                                file.id
-
-                    when {
-                        deletedDisplayed -> {
-                            state.copy(
-                                reading =
-                                    reading.copy(
-                                        selectedFile =
-                                            when {
-                                                deletedSelected ->
-                                                    null
-
-                                                reading
-                                                    .selectedFile !=
-                                                        null ->
-                                                    reading
-                                                        .selectedFile
-
-                                                else ->
-                                                    null
-                                            },
-                                        displayedFile =
-                                            null,
-                                        isRefreshing =
-                                            false,
-                                        content =
-                                            PreviewContent.Empty,
-                                        activeCacheFiles =
-                                            emptyList(),
-                                    )
-                            )
-                        }
-
-                        deletedSelected -> {
-                            state.copy(
-                                reading =
-                                    reading.copy(
-                                        selectedFile =
-                                            reading
-                                                .displayedFile,
-                                        isRefreshing =
-                                            false,
-                                    )
-                            )
-                        }
-
-                        else ->
-                            state
-                    }
+                if (!sessionResetInProgress && session == uiState.value.session) {
+                    sendSuccessMessage(if (zh) "已移至回收站" else "Moved to Trash")
                 }
-
-                cleanupPreviewCacheFiles(
-                    cacheFilesToDelete
-                )
-
-                refreshCurrentDirectory()
-
-                sendSuccessMessage(if (uiState.value.settings.language == AppLanguage.ZH_CN)
-                    "已移至回收站" else "Moved to Trash")
-            }.onFailure {
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                if (session != uiState.value.session) return@launch
+                if (moved == 0) sendThrowableMessage(failure)
+                else sendWarningMessage(if (zh) "已移入 $moved 个文件，后续批次未完成。"
+                    else "Moved $moved files. A later batch did not finish.")
+            } finally {
                 if (session == uiState.value.session) {
-                    sendThrowableMessage(it)
-                    refreshCurrentDirectory()
+                    _uiState.update { it.copy(disk = it.disk.copy(movingToTrash = false)) }
+                    if (!sessionResetInProgress) refreshCurrentDirectory()
                 }
             }
         }
+    }
+
+    private suspend fun clearTrashedPreview(ids: Set<Long>) {
+        val reading = _uiState.value.reading
+        val selected = reading.selectedFile?.id in ids
+        val displayed = reading.displayedFile?.id in ids
+        if (!selected && !displayed) return
+        cancelReadingPreviewLoad()
+        _uiState.update { state ->
+            val current = state.reading
+            val remaining = current.displayedFile.takeUnless { displayed }
+            state.copy(reading = current.copy(
+                selectedFile = if (selected) remaining else current.selectedFile,
+                displayedFile = remaining,
+                isRefreshing = false,
+                content = if (displayed) PreviewContent.Empty else current.content,
+                activeCacheFiles = if (displayed) emptyList() else current.activeCacheFiles,
+            ))
+        }
+        if (displayed) cleanupPreviewCacheFiles(reading.activeCacheFiles)
     }
 
     fun uploadSelectedFiles() {
@@ -2788,220 +2659,107 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
         AppLanguage.EN_US -> "The upload could not keep running in the background. Keep the app open and retry."
     }
 
-    fun downloadFile(file: FileEntry) {
-        startDownload(fileId = file.id, fileName = file.name)
-    }
-
     fun downloadSelectedReadingFile() {
-        val targetFile = _uiState.value.reading.downloadTarget
-        if (targetFile == null) {
+        val file = _uiState.value.reading.downloadTarget
+        if (file == null) {
             sendWarningMessage(strings().reading.selectFileFirst)
             return
         }
-        startDownload(fileId = targetFile.id, fileName = targetFile.name)
+        startDownloads(listOf(DownloadTarget(file.id, file.name, "")))
     }
 
-    private fun startDownload(
-        fileId: Long,
-        fileName: String,
-    ) {
+    private data class DownloadTarget(val id: Long, val name: String, val revision: String)
+
+    fun downloadFiles(files: List<FileEntry>) {
+        startDownloads(files.map { DownloadTarget(it.id, it.name, it.revision) })
+    }
+
+    private fun startDownloads(files: List<DownloadTarget>) {
         viewModelScope.launch {
-            if (
-                _uiState.value.disk
-                    .transferActionBusy
-            ) {
+            if (files.isEmpty() || _uiState.value.disk.transferActionBusy) return@launch
+            val session = activeSession() ?: return@launch
+            val owned = downloadTransfers.filter { isOwnedByActiveSession(it.accountKey) }
+            val existing = owned.associateBy { it.fileId }
+            val pending = files.distinctBy { it.id }.filterNot { it.id in existing }
+            if (files.size == 1 && pending.isEmpty()) {
+                val target = files.single()
+                val transfer = existing.getValue(target.id)
+                if (transfer.conflictsWithRevision(target.revision)) {
+                    sendWarningMessage(if (uiState.value.settings.language == AppLanguage.ZH_CN)
+                        "文件已变更，请先移除旧版本的下载任务。" else "Remove the previous version’s download task first.")
+                } else if (transfer.phase.isResumable) resumeDownload(transfer.transferId)
                 return@launch
             }
-
-            val session =
-                activeSession()
-                    ?: return@launch
-
-            /*
-             * Repeated taps on the same cloud file while it already has an unfinished transfer do not
-             * create another local destination.
-             */
-            val existing =
-                downloadTransfers.firstOrNull {
-                    it.fileId == fileId &&
-                            isOwnedByActiveSession(
-                                it.accountKey
-                            )
-                }
-
-            if (existing != null) {
-                /*
-                 * A paused or failed transfer is a continuation of the existing logical download.
-                 * It deliberately does NOT trigger the green "new download" drawer indicator.
-                 */
-                if (existing.phase.isResumable) {
-                    resumeDownload(
-                        existing.transferId
-                    )
-                }
-
-                return@launch
-            }
-
             setTransferActionBusy(true)
-
-            var transfer: DownloadTransfer? =
-                null
-
+            var added = 0
             try {
-                val reservedNames =
-                    downloadTransfers
-                        .asSequence()
-                        .filter {
-                            isOwnedByActiveSession(
-                                it.accountKey
-                            )
-                        }
-                        .map {
-                            it.fileName
-                        }
-                        .toSet()
-
-                transfer =
-                    withContext(
-                        Dispatchers.IO
-                    ) {
-                        val destination =
-                            transferRepository
-                                .createPendingDownloadDestination(
-                                    fileName =
-                                        fileName,
-                                    reservedNames =
-                                        reservedNames,
-                                )
-
-                        DownloadTransfer(
-                            transferId =
-                                UUID.randomUUID()
-                                    .toString(),
-                            accountKey =
-                                session.username,
-                            fileId =
-                                fileId,
-                            fileName =
-                                destination.displayName,
-                            destinationUri =
-                                destination.uri.toString(),
-                            downloadedBytes =
-                                0L,
-                            totalBytes =
-                                0L,
-                            etag =
-                                "",
-                            language =
-                                _uiState.value.settings.language.code,
-                            phase =
-                                DownloadPhase.TRANSFERRING,
-                            notice =
-                                TransferNotice.NONE,
-                            createdAt =
-                                System.currentTimeMillis(),
-                        )
-                    }
-
-                markRecentlyEnqueued(
-                    listOf(
-                        transfer.transferId
-                    )
-                )
-
-                try {
-                    transferStore.addDownload(
-                        transfer
-                    )
-                } catch (throwable: Throwable) {
-                    recentlyEnqueuedTransfers.remove(
-                        transfer.transferId
-                    )
-
-                    withContext(
-                        Dispatchers.IO
-                    ) {
-                        transferRepository
-                            .deleteDownloadDestination(
-                                transfer.destinationUri
-                            )
-                    }
-
-                    throw throwable
+                val usedNames = withContext(Dispatchers.IO) {
+                    transferRepository.downloadNames(owned.map { it.fileName })
                 }
-
-                downloadTransfers =
-                    downloadTransfers.filterNot { current ->
-                        current.transferId ==
-                                transfer.transferId
-                    } + transfer
-
-                refreshTransferUi()
-
-                try {
-                    val enqueued =
-                        DownloadWork.enqueue(
-                            context =
-                                getApplication(),
-                            accessToken =
-                                session.accessToken,
-                            transfers =
-                                listOf(transfer),
-                        )
-
-                    rememberEnqueuedDownloadWork(
-                        enqueued
-                    )
-
-                    /*
-                     * Only a genuinely new transfer gets the green unread indicator.
-                     * Resume/retry paths never call this.
-                     */
-                    markDownloadDrawerNew()
-                } catch (throwable: Throwable) {
-                    transferStore.removeDownload(
-                        transfer.transferId
-                    )
-
-                    recentlyEnqueuedTransfers.remove(
-                        transfer.transferId
-                    )
-
-                    currentDownloadWorkIds.remove(
-                        transfer.transferId
-                    )
-
-                    downloadTransfers =
-                        downloadTransfers.filterNot {
-                            it.transferId ==
-                                    transfer.transferId
-                        }
-
-                    refreshTransferUi()
-
-                    withContext(
-                        Dispatchers.IO
-                    ) {
-                        transferRepository
-                            .deleteDownloadDestination(
-                                transfer.destinationUri
-                            )
+                for (file in pending) {
+                    // Session teardown waits for this one destination and its persistent record.
+                    downloadEnqueueMutex.withLock {
+                        currentCoroutineContext().ensureActive()
+                        if (sessionResetInProgress || session != uiState.value.session) return@launch
+                        if (withContext(NonCancellable) { enqueueDownload(file, session, usedNames) }) added++
                     }
-
-                    throw throwable
                 }
-            } catch (
-                cancellation:
-                CancellationException
-            ) {
-                throw cancellation
-            } catch (throwable: Throwable) {
-                sendThrowableMessage(
-                    throwable
-                )
+                if (files.size > 1 && !sessionResetInProgress && session == uiState.value.session) {
+                    val skipped = files.size - added
+                    val zh = uiState.value.settings.language == AppLanguage.ZH_CN
+                    sendSuccessMessage(if (zh) "新增 $added 个下载任务" + (if (skipped > 0) "，跳过 $skipped 个已有任务" else "")
+                        else "Added $added downloads" + (if (skipped > 0) ", skipped $skipped existing tasks" else ""))
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                if (session != uiState.value.session) return@launch
+                if (added == 0) sendThrowableMessage(failure)
+                else sendWarningMessage(if (uiState.value.settings.language == AppLanguage.ZH_CN)
+                    "已新增 $added 个下载任务，其余文件未加入队列。"
+                    else "Queued $added downloads. Remaining files could not be queued.")
             } finally {
-                setTransferActionBusy(false)
+                if (session == uiState.value.session) setTransferActionBusy(false)
+            }
+        }
+    }
+
+    private suspend fun enqueueDownload(file: DownloadTarget, session: SessionState, usedNames: DownloadNames): Boolean {
+        val destination = withContext(Dispatchers.IO) {
+            transferRepository.createPendingDownloadDestination(file.name, usedNames)
+        }
+        val transfer = DownloadTransfer(
+            transferId = UUID.randomUUID().toString(), accountKey = session.username,
+            fileId = file.id, revision = file.revision, fileName = destination.displayName,
+            destinationUri = destination.uri.toString(), downloadedBytes = 0L, totalBytes = 0L, etag = "",
+            language = _uiState.value.settings.language.code, phase = DownloadPhase.TRANSFERRING,
+            notice = TransferNotice.NONE, createdAt = System.currentTimeMillis(),
+        )
+        val id = transfer.transferId
+        markRecentlyEnqueued(listOf(id))
+        var stored = false
+        var enqueued = false
+        try {
+            if (sessionResetInProgress || session != uiState.value.session) throw CancellationException()
+            stored = transferStore.addDownload(transfer)
+            if (!stored) return false
+            if (sessionResetInProgress || session != uiState.value.session) throw CancellationException()
+            downloadTransfers = downloadTransfers.filterNot { it.transferId == id } + transfer
+            refreshTransferUi()
+            val work = checkNotNull(DownloadWork.enqueue(getApplication(), session.accessToken, listOf(transfer)))
+            enqueued = true
+            rememberEnqueuedDownloadWork(work)
+            markDownloadDrawerNew()
+            return true
+        } finally {
+            if (!enqueued) {
+                recentlyEnqueuedTransfers.remove(id)
+                if (stored) transferStore.removeDownload(id)
+                downloadTransfers = downloadTransfers.filterNot { it.transferId == id }
+                refreshTransferUi()
+                withContext(Dispatchers.IO) {
+                    transferRepository.deleteDownloadDestination(transfer.destinationUri)
+                }
             }
         }
     }
@@ -3920,20 +3678,19 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(bootstrapping = false) }
     }
 
-    private suspend fun locateFile(parent: Long, file: Long, session: SessionState): Boolean {
+    private suspend fun locateItem(parent: Long, target: DiskLocation, session: SessionState): Boolean {
         val listing = backendService.loadDirectory(session.accessToken, parent, _uiState.value.settings.language)
-        if (session != _uiState.value.session || listing.paths.lastOrNull()?.id != parent ||
-            listing.files.none { it.id == file }) return false
+        if (sessionResetInProgress || session != _uiState.value.session || !listing.contains(parent, target)) return false
         val token = ++latestDiskRequestToken
         val disk = _uiState.value.disk
         updateDirectoryState(listing.paths, listing, disk.directorySortDirection,
-            disk.sortKey, disk.sortDirection, token, file)
+            disk.sortKey, disk.sortDirection, token, target)
         return isActiveDiskRequest(token) && session == _uiState.value.session
     }
 
-    internal fun clearLocatedFile(id: Long) {
+    internal fun clearLocation(target: DiskLocation) {
         _uiState.update { state ->
-            if (state.disk.locatedFileId == id) state.copy(disk = state.disk.copy(locatedFileId = null)) else state
+            if (state.disk.location == target) state.copy(disk = state.disk.copy(location = null)) else state
         }
     }
 
@@ -4120,7 +3877,7 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
         preserveSortKey: SortKey,
         preserveSortDirection: SortDirection,
         requestToken: Long,
-        locatedId: Long? = null,
+        location: DiskLocation? = null,
     ) {
         val language = _uiState.value.settings.language
         val sorted = withContext(Dispatchers.Default) {
@@ -4144,7 +3901,7 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
                     isLoading = false,
                     errorMessage = "",
                     statusMessage = statusMessage,
-                    locatedFileId = locatedId,
+                    location = location,
                     paths = paths,
                     directories = sorted.first,
                     files = sorted.second,
@@ -4230,6 +3987,7 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
     }
 
     private suspend fun activeSession(): SessionState? {
+        if (sessionResetInProgress) return null
         val session = _uiState.value.session
         if (session.isLoggedIn && session.accessToken.isNotBlank()) return session
         sendWarningMessage(strings().auth.loginFirst)
@@ -4293,6 +4051,7 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
 
         sessionResetInProgress = true
 
+        invalidateDiskRequests()
         cancelReadingPreviewLoad()
 
         try {
@@ -4325,14 +4084,9 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
                         )
                     }
 
-            val downloadSnapshot =
-                transferStore.downloadsOnce()
-                    .filter { transfer ->
-                        belongsToDepartingAccount(
-                            transfer.accountKey,
-                            departingAccount,
-                        )
-                    }
+            val downloadSnapshot = downloadEnqueueMutex.withLock {
+                transferStore.downloadsOnce().filter { belongsToDepartingAccount(it.accountKey, departingAccount) }
+            }
 
             uploadWorkStates.clear()
             overwriteWarnedUploads.clear()
@@ -4533,6 +4287,7 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
              * Reset every user-visible account/session state. Theme/language stay because they are device
              * preferences rather than authenticated account content.
              */
+            library.reset()
             _uiState.update { state ->
                 state.copy(
                     bootstrapping = false,
@@ -4567,8 +4322,6 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
 
             previewRepository
                 .clearAllPreviewCache()
-
-            invalidateDiskRequests()
 
             if (releaseFailures.isNotEmpty()) {
                 sendErrorMessage(

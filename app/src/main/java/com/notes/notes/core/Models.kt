@@ -128,8 +128,13 @@ enum class DownloadDrawerIndicator {
 }
 
 @Immutable
+data class DiskLocation(val id: Long, val directory: Boolean)
+
+@Immutable
 data class DiskScreenState(
-    val locatedFileId: Long? = null,
+    val location: DiskLocation? = null,
+    val creatingDirectory: Boolean = false,
+    val movingToTrash: Boolean = false,
     val isLoading: Boolean = false,
     val paths: List<PathSegment> = emptyList(),
     val directories: List<DirectoryEntry> = emptyList(),

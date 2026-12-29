@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -36,6 +37,8 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
+import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
@@ -111,6 +114,7 @@ import com.notes.notes.ui.components.LocalHighContrast
 import com.notes.notes.ui.components.LoginReminderCard
 import com.notes.notes.ui.components.MattePanel
 import com.notes.notes.ui.components.NotesAlertDialog
+import com.notes.notes.ui.components.NotesConfirmationSheet
 import com.notes.notes.ui.components.NotesField
 import com.notes.notes.ui.components.NotesGroupShape
 import com.notes.notes.ui.components.NotesModalBottomSheet
@@ -121,6 +125,7 @@ import com.notes.notes.ui.components.SectionDivider
 import com.notes.notes.ui.components.SectionListCard
 import com.notes.notes.ui.components.SectionRow
 import com.notes.notes.ui.components.StatusCard
+import com.notes.notes.ui.components.coralInk
 import com.notes.notes.ui.components.isLandscapeWindow
 import com.notes.notes.ui.components.matteGroup
 import com.notes.notes.ui.components.notesFeedback
@@ -140,26 +145,35 @@ fun DiskScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val listState = rememberLazyListState()
     val landscape = isLandscapeWindow()
-    LaunchedEffect(uiState.disk.locatedFileId) {
-        val id = uiState.disk.locatedFileId ?: return@LaunchedEffect
-        val index = uiState.disk.files.indexOfFirst { it.id == id }
+    val location = uiState.disk.location
+    LaunchedEffect(location) {
+        if (location == null) return@LaunchedEffect
+        val index = if (location.directory) uiState.disk.directories.indexOfFirst { it.id == location.id }
+            else uiState.disk.files.indexOfFirst { it.id == location.id }
         if (index >= 0) {
-            listState.scrollToItem(uiState.disk.directories.size + index)
+            listState.scrollToItem(if (location.directory) index else uiState.disk.directories.size + index)
             kotlinx.coroutines.delay(3200)
         }
-        viewModel.clearLocatedFile(id)
+        viewModel.clearLocation(location)
     }
     var sortSheetVisible by rememberSaveable { mutableStateOf(false) }
     var uploadSheetVisible by rememberSaveable { mutableStateOf(false) }
     var downloadTransfersSheetVisible by rememberSaveable { mutableStateOf(false) }
     var downloadedFilesSheetVisible by rememberSaveable { mutableStateOf(false) }
-    var createFolderDraft by rememberSaveable { mutableStateOf("") }
-    var renameDirectoryTarget by remember { mutableStateOf<DirectoryEntry?>(null) }
-    var renameFileTarget by remember { mutableStateOf<FileEntry?>(null) }
-    var deleteDirectoryTarget by remember { mutableStateOf<DirectoryEntry?>(null) }
-    var deleteFileTarget by remember { mutableStateOf<FileEntry?>(null) }
+    var createFolderDraft by rememberSaveable(uiState.session.username) { mutableStateOf("") }
+    var renameDirectoryTarget by remember(uiState.session) { mutableStateOf<DirectoryEntry?>(null) }
+    var renameFileTarget by remember(uiState.session) { mutableStateOf<FileEntry?>(null) }
+    var deleteDirectoryTarget by remember(uiState.session) { mutableStateOf<DirectoryEntry?>(null) }
+    val files = uiState.disk.files
+    val parent = uiState.disk.paths.lastOrNull()?.id
+    var deleteFiles by remember(uiState.session, parent, files) { mutableStateOf<List<FileEntry>?>(null) }
+    var selection by remember(uiState.session, parent, files) { mutableStateOf<Set<Long>?>(null) }
+    val selecting = selection != null
+    val chosen = selection.orEmpty()
+    fun selectedFiles() = files.filter { it.id in chosen }
+    BackHandler(enabled = selecting && uiState.currentTab == AppTab.DISK) { selection = null }
     var deleteDownloadedFileTarget by remember { mutableStateOf<DownloadedFileEntry?>(null) }
-    var renameDraft by rememberSaveable { mutableStateOf("") }
+    var renameDraft by remember { mutableStateOf("") }
     var cancelTransferTarget by remember { mutableStateOf<CancelTransferTarget?>(null) }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -233,29 +247,56 @@ fun DiskScreen(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 5.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        BreadcrumbBar(
+                        if (uiState.disk.movingToTrash) {
+                            Text(notesLabel("正在移入回收站…", "Moving to Trash…"),
+                                modifier = Modifier.padding(start = 8.dp), style = MaterialTheme.typography.titleMedium)
+                        } else if (selecting) {
+                            Text(notesLabel("已选 ${chosen.size} 个文件", "Selected files · ${chosen.size}"),
+                                modifier = Modifier.padding(start = 8.dp), style = MaterialTheme.typography.titleMedium)
+                        } else BreadcrumbBar(
                             paths = uiState.disk.paths,
                             rootLabel = strings.fileDisk.root,
                             onOpenRoot = viewModel::openRootDirectory,
                             onPathClick = viewModel::jumpToPath,
                         )
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                        if (uiState.disk.movingToTrash) {
+                            androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+                        } else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                             Row(
                                 Modifier.horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                ActionChip(Icons.Outlined.UploadFile, { uploadSheetVisible = true }, strings.fileDisk.openUploadDialog)
-                                ActionChip(Icons.Outlined.Search, {
-                                    if (uiState.session.isLoggedIn) viewModel.library.open(true)
-                                    else viewModel.setCurrentTab(AppTab.ACCOUNT)
-                                }, notesLabel("搜索文件", "Search files"))
-                                ActionChip(Icons.Outlined.SwapVert, { sortSheetVisible = true }, strings.fileDisk.sortOptionsTitle)
-                                ActionChip(Icons.Outlined.DeleteOutline, {
-                                    if (uiState.session.isLoggedIn) viewModel.library.open(false)
-                                    else viewModel.setCurrentTab(AppTab.ACCOUNT)
-                                }, notesLabel("回收站", "Trash"))
-                                ActionChip(Icons.Outlined.Refresh, viewModel::refreshCurrentDirectory, strings.fileDisk.refreshDirectory)
+                                if (selecting) {
+                                    val all = chosen.size == files.size
+                                    TextButton(onClick = { selection = if (all) emptySet() else files.mapTo(hashSetOf()) { it.id } }) {
+                                        Text(if (all) notesLabel("取消全选", "Deselect all") else notesLabel("全选", "Select all"))
+                                    }
+                                    RowActionButton(Icons.Outlined.Download, {
+                                        viewModel.downloadFiles(selectedFiles())
+                                        selection = null
+                                    }, notesLabel("批量下载", "Download selected"),
+                                        enabled = chosen.isNotEmpty() && !uiState.disk.transferActionBusy)
+                                    RowActionButton(Icons.Outlined.DeleteOutline, { deleteFiles = selectedFiles() },
+                                        notesLabel("移至回收站", "Move to Trash"), enabled = chosen.isNotEmpty(), danger = true)
+                                    ActionChip(Icons.Outlined.Close, { selection = null }, strings.common.cancel)
+                                } else {
+                                    ActionChip(Icons.Outlined.UploadFile, { uploadSheetVisible = true }, strings.fileDisk.openUploadDialog)
+                                    ActionChip(Icons.Outlined.Search, {
+                                        if (uiState.session.isLoggedIn) viewModel.library.open(true)
+                                        else viewModel.setCurrentTab(AppTab.ACCOUNT)
+                                    }, notesLabel("搜索文件和目录", "Search files and folders"))
+                                    if (files.isNotEmpty()) {
+                                        ActionChip(Icons.Outlined.CheckBox, { selection = emptySet() },
+                                            notesLabel("多选文件", "Select files"))
+                                    }
+                                    ActionChip(Icons.Outlined.SwapVert, { sortSheetVisible = true }, strings.fileDisk.sortOptionsTitle)
+                                    ActionChip(Icons.Outlined.DeleteOutline, {
+                                        if (uiState.session.isLoggedIn) viewModel.library.open(false)
+                                        else viewModel.setCurrentTab(AppTab.ACCOUNT)
+                                    }, notesLabel("回收站", "Trash"))
+                                    ActionChip(Icons.Outlined.Refresh, viewModel::refreshCurrentDirectory, strings.fileDisk.refreshDirectory)
+                                }
                             }
                         }
                     }
@@ -312,7 +353,7 @@ fun DiskScreen(
                             },
                         )
                     }
-                } else {
+                } else if (!uiState.disk.movingToTrash) {
                     when {
                         uiState.disk.errorMessage
                             .isNotBlank() -> {
@@ -413,25 +454,12 @@ fun DiskScreen(
                                     totalEntryCount,
                             ) {
                                 DirectoryCard(
-                                    directory =
-                                        directory,
-                                    onOpen = {
-                                        viewModel
-                                            .openDirectory(
-                                                directory
-                                            )
-                                    },
-                                    onRename = {
-                                        renameDirectoryTarget =
-                                            directory
-
-                                        renameDraft =
-                                            directory.name
-                                    },
-                                    onDelete = {
-                                        deleteDirectoryTarget =
-                                            directory
-                                    },
+                                    directory = directory,
+                                    located = location?.directory == true && location.id == directory.id,
+                                    selecting = selecting,
+                                    onOpen = { viewModel.openDirectory(directory) },
+                                    onRename = { renameDirectoryTarget = directory; renameDraft = directory.name },
+                                    onDelete = { deleteDirectoryTarget = directory },
                                 )
                             }
                         }
@@ -471,36 +499,20 @@ fun DiskScreen(
                                     totalEntryCount,
                             ) {
                                 FileCard(
-                                    file =
-                                        file,
-                                    selected = uiState.disk.locatedFileId == file.id ||
-                                        uiState.reading
-                                            .selectedFile
-                                            ?.id ==
-                                                file.id,
+                                    file = file, selecting = selecting,
+                                    selected = when {
+                                        selecting -> file.id in chosen
+                                        location != null -> !location.directory && location.id == file.id
+                                        else -> uiState.reading.selectedFile?.id == file.id
+                                    },
                                     onSelect = {
-                                        viewModel
-                                            .selectReadingFile(
-                                                file
-                                            )
+                                        if (!selecting) viewModel.selectReadingFile(file)
+                                        else selection = if (file.id in chosen) chosen - file.id else chosen + file.id
                                     },
-                                    onRename = {
-                                        renameFileTarget =
-                                            file
-
-                                        renameDraft =
-                                            file.name
-                                    },
-                                    onDelete = {
-                                        deleteFileTarget =
-                                            file
-                                    },
-                                    onDownload = {
-                                        viewModel
-                                            .downloadFile(
-                                                file
-                                            )
-                                    },
+                                    onLongClick = if (selecting) null else ({ selection = setOf(file.id) }),
+                                    onRename = { renameFileTarget = file; renameDraft = file.name },
+                                    onDelete = { deleteFiles = listOf(file) },
+                                    onDownload = { viewModel.downloadFiles(listOf(file)) },
                                 )
                             }
                         }
@@ -568,6 +580,7 @@ fun DiskScreen(
     if (uploadSheetVisible) {
         UploadBottomSheet(
             folderName = createFolderDraft,
+            creatingDirectory = uiState.disk.creatingDirectory,
             onFolderNameChange = { createFolderDraft = it },
             uploadCandidates = uiState.disk.uploadCandidates,
             uploadTransfers = uiState.disk.uploadTransfers,
@@ -577,8 +590,10 @@ fun DiskScreen(
                 uploadSheetVisible = false
             },
             onCreateFolder = {
-                viewModel.createDirectory(createFolderDraft)
-                createFolderDraft = ""
+                val draft = createFolderDraft
+                viewModel.createDirectory(draft) {
+                    if (createFolderDraft == draft) createFolderDraft = ""
+                }
             },
             onPickFiles = {
                 filePicker.launch(arrayOf("*/*"))
@@ -653,6 +668,7 @@ fun DiskScreen(
     renameDirectoryTarget?.let { directory ->
         RenameSheet(
             title = strings.fileDisk.changeDirectoryTitle,
+            directory = true,
             label = strings.fileDisk.renameNewName,
             hint = strings.fileDisk.renameDirectoryHint,
             value = renameDraft,
@@ -669,6 +685,7 @@ fun DiskScreen(
     renameFileTarget?.let { file ->
         RenameSheet(
             title = strings.fileDisk.changeFileTitle,
+            directory = false,
             label = strings.fileDisk.renameNewName,
             hint = strings.fileDisk.renameFileHint,
             value = renameDraft,
@@ -683,45 +700,58 @@ fun DiskScreen(
     }
 
     deleteDirectoryTarget?.let { directory ->
-        DeleteDialog(
+        NotesConfirmationSheet(
+            icon = Icons.Outlined.Delete,
             title = strings.fileDisk.deleteDirectory,
-            description = strings.fileDisk.deleteDirectoryPrompt,
-            targetName = directory.name,
+            message = strings.fileDisk.deleteDirectoryPrompt + "\n" + strings.fileDisk.deleteDialogWarning,
+            target = directory.name,
+            action = strings.fileDisk.deleteDirectory,
+            cancel = strings.common.cancel,
             onDismiss = { deleteDirectoryTarget = null },
             onConfirm = {
-                viewModel.deleteDirectory(directory)
                 deleteDirectoryTarget = null
+                viewModel.deleteDirectory(directory)
             },
-            strings = strings,
         )
     }
 
-    deleteFileTarget?.let { file ->
-        DeleteDialog(
-            title = notesLabel("移至回收站", "Move to Trash"),
-            description = strings.fileDisk.deleteFilePrompt,
-            reversible = true,
-            targetName = file.name,
-            onDismiss = { deleteFileTarget = null },
+    deleteFiles?.let { targets ->
+        val move = notesLabel("移至回收站", "Move to Trash")
+        NotesConfirmationSheet(
+            icon = Icons.Outlined.DeleteOutline,
+            title = move,
+            message = strings.fileDisk.deleteFilePrompt,
+            target = targets.singleOrNull()?.name ?: notesLabel("已选 ${targets.size} 个文件", "Selected files · ${targets.size}"),
+            action = move,
+            cancel = strings.common.cancel,
+            danger = false,
+            onDismiss = { deleteFiles = null },
             onConfirm = {
-                viewModel.moveToTrash(file)
-                deleteFileTarget = null
+                deleteFiles = null
+                selection = null
+                viewModel.moveToTrash(targets)
             },
-            strings = strings,
         )
     }
 
     deleteDownloadedFileTarget?.let { file ->
-        DeleteDialog(
-            title = strings.fileDisk.deleteFile,
-            description = strings.fileDisk.deleteDownloadedFilePrompt,
-            targetName = file.name,
-            onDismiss = { deleteDownloadedFileTarget = null },
-            onConfirm = {
-                viewModel.deleteDownloadedFile(file)
-                deleteDownloadedFileTarget = null
+        NotesAlertDialog(
+            onDismissRequest = { deleteDownloadedFileTarget = null },
+            title = { Text(strings.fileDisk.deleteFile) },
+            text = {
+                Text(file.name, style = MaterialTheme.typography.titleMedium)
+                Text(strings.fileDisk.deleteDownloadedFilePrompt)
+                Text(strings.fileDisk.deleteDialogWarning, style = MaterialTheme.typography.bodySmall)
             },
-            strings = strings,
+            dismissButton = {
+                TextButton(onClick = { deleteDownloadedFileTarget = null }) { Text(strings.common.cancel) }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteDownloadedFileTarget = null
+                    viewModel.deleteDownloadedFile(file)
+                }) { Text(strings.fileDisk.deleteFile, color = coralInk()) }
+            },
         )
     }
 }
@@ -879,6 +909,8 @@ private fun DiskLazyEntryContainer(globalIndex: Int, totalCount: Int, content: @
 @Composable
 private fun DirectoryCard(
     directory: DirectoryEntry,
+    located: Boolean,
+    selecting: Boolean,
     onOpen: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
@@ -886,16 +918,19 @@ private fun DirectoryCard(
     val dark = MaterialTheme.colorScheme.surface.luminance() < .5f
     SectionRow(
         title = directory.name,
+        selected = located && !selecting,
         icon = Icons.Outlined.Folder,
         iconTint = if (dark) Color(0xFF86BEFA) else Color(0xFF246AAE),
         scrollableTitle = true,
-        onClick = onOpen,
-    ) { ItemActions(onRename, onDelete) }
+        onClick = if (selecting) null else onOpen,
+    ) { if (!selecting) ItemActions(onRename, onDelete) }
 }
 
 @Composable
 private fun FileCard(
     file: FileEntry,
+    selecting: Boolean,
+    onLongClick: (() -> Unit)?,
     selected: Boolean,
     onSelect: () -> Unit,
     onRename: () -> Unit,
@@ -910,15 +945,19 @@ private fun FileCard(
         iconTint = tint,
         selected = selected,
         scrollableTitle = true,
-        onClick = onSelect,
+        onClick = onSelect, onLongClick = onLongClick,
         format = if (type.equals("markdown", ignoreCase = true)) "MD" else type.uppercase(),
         details = {
             FileTime(file.lastModifiedTime, notesLabel("修改时间", "Modified"), primary = true)
             FileTime(file.creationTime, notesLabel("创建时间", "Created"), primary = file.lastModifiedTime.isBlank())
         },
     ) {
-        RowActionButton(Icons.Outlined.Download, onDownload, notesLabel("下载", "Download"))
-        ItemActions(onRename, onDelete)
+        if (selecting) {
+            androidx.compose.material3.Checkbox(checked = selected, onCheckedChange = { onSelect() })
+        } else {
+            RowActionButton(Icons.Outlined.Download, onDownload, notesLabel("下载", "Download"))
+            ItemActions(onRename, onDelete)
+        }
     }
 }
 
@@ -1106,7 +1145,7 @@ private fun DownloadedFilesBottomSheet(
             disk.downloadedFiles.isNotEmpty()
 
     NotesModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = onDismiss, scrollBody = false,
     ) {
         Column(
             modifier = Modifier
@@ -1156,8 +1195,11 @@ private fun DownloadedFilesBottomSheet(
                 }
 
                 else -> {
-                    SectionListCard {
-                        uiState.disk.downloadedFiles.forEachIndexed { index, file ->
+                    LazyColumn(
+                        Modifier.fillMaxWidth().weight(1f, fill = false).matteGroup(),
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                    ) {
+                        itemsIndexed(disk.downloadedFiles, key = { _, file -> file.id }) { index, file ->
                             val (icon, iconTint) =
                                 transferFileVisual(file.name)
 
@@ -1243,7 +1285,7 @@ private fun DownloadTransfersBottomSheet(
     val hasResumable = uiState.disk.downloadTransfers.any { it.phase.isResumable }
 
     NotesModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = onDismiss, scrollBody = false,
     ) {
         Column(
             modifier = Modifier
@@ -1264,8 +1306,11 @@ private fun DownloadTransfersBottomSheet(
                 onPauseAll = onPauseAll, onResumeAll = onResumeAll, onDeleteAll = onDeleteAll,
             )
 
-            SectionListCard {
-                uiState.disk.downloadTransfers.forEachIndexed { index, transfer ->
+            LazyColumn(
+                Modifier.fillMaxWidth().weight(1f, fill = false).matteGroup(),
+                contentPadding = PaddingValues(vertical = 4.dp),
+            ) {
+                itemsIndexed(uiState.disk.downloadTransfers, key = { _, transfer -> transfer.transferId }) { index, transfer ->
                     TransferProgressRow(
                         fileName = transfer.fileName,
                         progress = if (transfer.totalBytes > 0L) {
@@ -1331,6 +1376,7 @@ private enum class UploadSubPage {
 @Composable
 private fun UploadBottomSheet(
     folderName: String,
+    creatingDirectory: Boolean,
     onFolderNameChange: (String) -> Unit,
     uploadCandidates: List<UploadCandidate>,
     uploadTransfers: List<UploadTransferEntry>,
@@ -1358,6 +1404,7 @@ private fun UploadBottomSheet(
     val transfersInFlight = uploadTransfers.isNotEmpty()
 
     val creating = currentPage == UploadSubPage.CREATE_FOLDER
+    val nameError = entryNameError(folderName, directory = true)
     val canModifyUploadCandidates = !transferActionBusy && !isUploading
     val hasUploadCandidates = uploadCandidates.isNotEmpty()
     val actions: (@Composable () -> Unit)? = if (!creating && transfersInFlight) null else {
@@ -1370,7 +1417,7 @@ private fun UploadBottomSheet(
                 if (creating) {
                     SheetAction(
                         label = strings.common.create, style = SheetActionStyle.Primary,
-                        enabled = folderName.isNotBlank(), onClick = onCreateFolder,
+                        enabled = !creatingDirectory && folderName.isNotBlank() && nameError == null, onClick = onCreateFolder,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 } else {
@@ -1451,7 +1498,10 @@ private fun UploadBottomSheet(
             }
 
             if (creating) {
-                NotesField(value = folderName, onValueChange = onFolderNameChange, label = strings.fileDisk.dirName)
+                NotesField(value = folderName, onValueChange = onFolderNameChange, label = strings.fileDisk.dirName,
+                    danger = nameError != null, enabled = !creatingDirectory)
+                if (nameError != null) Text(nameError, style = MaterialTheme.typography.bodySmall, color = coralInk())
+                if (creatingDirectory) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
             } else {
                 /*
                  * Once the batch exists, the selection UI disappears entirely. This makes it
@@ -1819,8 +1869,24 @@ private sealed interface CancelTransferTarget {
 }
 
 @Composable
+private fun entryNameError(input: String, directory: Boolean): String? {
+    val name = input.trim()
+    return when {
+        input.isEmpty() -> null
+        name.isEmpty() -> notesLabel("名称不能为空", "Enter a name")
+        name.length > 100 -> notesLabel("名称最多 100 个字符", "Use at most 100 characters")
+        name == "." || name == ".." || name.any { it.isISOControl() || it in "/\\*?" } ->
+            notesLabel("名称不能为点或双点，也不能包含 / \\ * ?", "Avoid . or .. as names and remove / \\ * ?")
+        directory && (name.equals("root", true) || name == "root_parent") ->
+            notesLabel("该目录名已保留", "This folder name is reserved")
+        else -> null
+    }
+}
+
+@Composable
 private fun RenameSheet(
     title: String,
+    directory: Boolean,
     label: String,
     hint: String,
     value: String,
@@ -1829,6 +1895,7 @@ private fun RenameSheet(
     onConfirm: () -> Unit,
     strings: com.notes.notes.core.AppStrings,
 ) {
+    val nameError = entryNameError(value, directory)
     NotesModalBottomSheet(
         onDismissRequest = onDismiss,
         footer = {
@@ -1837,7 +1904,7 @@ private fun RenameSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
             ) {
                 SheetAction(strings.common.cancel, onDismiss, style = SheetActionStyle.Quiet)
-                SheetAction(strings.common.confirm, onConfirm, style = SheetActionStyle.Primary)
+                SheetAction(strings.common.confirm, onConfirm, enabled = value.isNotBlank() && nameError == null, style = SheetActionStyle.Primary)
             }
         },
     ) {
@@ -1846,35 +1913,11 @@ private fun RenameSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(title, style = MaterialTheme.typography.titleLarge)
-            NotesField(value = value, onValueChange = onValueChange, label = label)
-            Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            NotesField(value = value, onValueChange = onValueChange, label = label, danger = nameError != null)
+            Text(nameError ?: hint, style = MaterialTheme.typography.bodySmall,
+                color = if (nameError != null) coralInk() else MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-}
-
-@Composable
-private fun DeleteDialog(
-    reversible: Boolean = false,
-    title: String,
-    description: String,
-    targetName: String,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
-    strings: com.notes.notes.core.AppStrings,
-) {
-    NotesAlertDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = { Button(onClick = onConfirm) { Text(strings.common.confirm) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(strings.common.cancel) } },
-        title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(description)
-                if (!reversible) Text(strings.fileDisk.deleteDialogWarning, style = MaterialTheme.typography.bodySmall)
-                Text(targetName, style = MaterialTheme.typography.titleMedium)
-            }
-        },
-    )
 }
 
 private fun resolveUploadCandidate(context: android.content.Context, uri: Uri): UploadCandidate? {

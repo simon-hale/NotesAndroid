@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -731,14 +732,18 @@ internal fun SectionRow(
     scrollableTitle: Boolean = false,
     onClick: (() -> Unit)? = null,
     format: String? = null,
+    onLongClick: (() -> Unit)? = null,
     details: (@Composable () -> Unit)? = null,
     trailing: @Composable RowScope.() -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val source = remember { MutableInteractionSource() }
-    val interaction = if (onClick == null) Modifier else Modifier
-        .clickable(source, null, role = Role.Button, onClick = onClick)
-        .notesFeedback(source, NotesGroupShape, shrink = 1f)
+    val interaction = when {
+        onClick == null -> Modifier
+        onLongClick != null -> Modifier.combinedClickable(source, null, role = Role.Button,
+            onClick = onClick, onLongClick = onLongClick)
+        else -> Modifier.clickable(source, null, role = Role.Button, onClick = onClick)
+    }.notesFeedback(source, NotesGroupShape, shrink = 1f)
     val fill = if (selected) colors.primary.copy(alpha = .10f) else Color.Transparent
     BoxWithConstraints(
         Modifier.fillMaxWidth().semantics { if (selected) isSelected = true }

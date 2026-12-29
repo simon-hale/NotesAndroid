@@ -292,12 +292,17 @@ class TransferStore(private val context: Context) {
         return removed
     }
 
-    suspend fun addDownload(transfer: DownloadTransfer) {
+    // The UI's queue snapshot can lag behind DataStore. Claim the file in the same edit as insertion.
+    suspend fun addDownload(transfer: DownloadTransfer): Boolean {
+        var added = false
         context.transfersDataStore.edit { preferences ->
             val current = decodeDownloads(preferences[Keys.downloads])
-            if (current.any { it.transferId == transfer.transferId }) return@edit
+            if (current.any { it.transferId == transfer.transferId ||
+                    (it.accountKey == transfer.accountKey && it.fileId == transfer.fileId) }) return@edit
             preferences[Keys.downloads] = encodeDownloads(current + transfer)
+            added = true
         }
+        return added
     }
 
     suspend fun updateDownload(
@@ -507,6 +512,7 @@ class TransferStore(private val context: Context) {
         put(KEY_TRANSFER_ID, transferId)
         put(KEY_ACCOUNT_KEY, accountKey)
         put(KEY_FILE_ID, fileId)
+        put(KEY_REVISION, revision)
         put(KEY_FILE_NAME, fileName)
         put(KEY_DESTINATION_URI, destinationUri)
         put(KEY_DOWNLOADED_BYTES, downloadedBytes)
@@ -525,6 +531,7 @@ class TransferStore(private val context: Context) {
             transferId = id,
             accountKey = optString(KEY_ACCOUNT_KEY),
             fileId = optLong(KEY_FILE_ID, 0L),
+            revision = optString(KEY_REVISION),
             fileName = optString(KEY_FILE_NAME),
             destinationUri = optString(KEY_DESTINATION_URI),
             downloadedBytes = optLong(KEY_DOWNLOADED_BYTES, 0L),
@@ -559,6 +566,7 @@ class TransferStore(private val context: Context) {
         private const val KEY_NOTICE = "notice"
         private const val KEY_CREATED_AT = "createdAt"
         private const val KEY_TRANSFERRED_BYTES = "transferredBytes"
+        private const val KEY_REVISION = "revision"
         private const val KEY_FILE_ID = "fileId"
         private const val KEY_FILE_NAME = "fileName"
         private const val KEY_DESTINATION_URI = "destinationUri"

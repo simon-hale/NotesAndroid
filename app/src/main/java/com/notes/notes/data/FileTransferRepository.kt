@@ -279,32 +279,11 @@ class FileTransferRepository(
     // Downloads
     // ---------------------------------------------------------------------------------------------
 
-    /**
-     * Creates a hidden MediaStore destination using a deterministic non-overwriting local name.
-     *
-     * Example:
-     *   file.pdf
-     *   file (1).pdf
-     *   file (2).pdf
-     *
-     * Both completed files and this app's pending MediaStore entries are considered. [reservedNames]
-     * additionally protects names that already belong to another persistent DownloadTransfer.
-     */
-    fun createPendingDownloadDestination(
-        fileName: String,
-        reservedNames: Set<String> = emptySet(),
-    ): DownloadDestination {
-        val requestedName = fileName.trim().ifBlank { "download" }
+    internal fun downloadNames(reserved: Collection<String>) =
+        DownloadNames(existingDownloadNames().asSequence() + reserved.asSequence())
 
-        val usedNames = existingDownloadNames()
-            .asSequence()
-            .plus(reservedNames.asSequence())
-            .mapTo(mutableSetOf()) { it.lowercase(Locale.ROOT) }
-
-        val availableName = chooseAvailableDownloadName(
-            requestedName = requestedName,
-            usedNames = usedNames,
-        )
+    internal fun createPendingDownloadDestination(fileName: String, usedNames: DownloadNames): DownloadDestination {
+        val availableName = usedNames.allocate(fileName)
 
         val extension = availableName
             .substringAfterLast('.', missingDelimiterValue = "")
@@ -332,6 +311,7 @@ class FileTransferRepository(
             ?.takeIf { it.isNotBlank() }
             ?: availableName
 
+        usedNames.reserve(actualName)
         return DownloadDestination(
             uri = uri,
             displayName = actualName,
@@ -379,41 +359,6 @@ class FileTransferRepository(
                 }
             }
         }.orEmpty()
-    }
-
-    private fun chooseAvailableDownloadName(
-        requestedName: String,
-        usedNames: Set<String>,
-    ): String {
-        if (requestedName.lowercase(Locale.ROOT) !in usedNames) {
-            return requestedName
-        }
-
-        val lastDot = requestedName.lastIndexOf('.')
-        val hasExtension =
-            lastDot > 0 &&
-                    lastDot < requestedName.lastIndex
-
-        val stem = if (hasExtension) {
-            requestedName.substring(0, lastDot)
-        } else {
-            requestedName
-        }
-
-        val extension = if (hasExtension) {
-            requestedName.substring(lastDot)
-        } else {
-            ""
-        }
-
-        var index = 1
-        while (true) {
-            val candidate = "$stem ($index)$extension"
-            if (candidate.lowercase(Locale.ROOT) !in usedNames) {
-                return candidate
-            }
-            index++
-        }
     }
 
     private fun readDownloadDisplayName(uri: Uri): String? =

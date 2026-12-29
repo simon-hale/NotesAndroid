@@ -21,6 +21,8 @@ import com.notes.notes.core.DownloadTransfer
 import com.notes.notes.core.TransferNotice
 import com.notes.notes.core.stringsFor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
@@ -58,7 +60,9 @@ class DownloadWorker(
     private val transferRepository = FileTransferRepository(applicationContext)
     private val transferStore = TransferStore(applicationContext)
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = slots.withPermit { runDownload() }
+
+    private suspend fun runDownload(): Result {
         val transferId = inputData.getString(KEY_INPUT_TRANSFER_ID).orEmpty()
         if (transferId.isBlank()) {
             Log.w(TAG, "Download work enqueued without a transfer id")
@@ -140,10 +144,10 @@ class DownloadWorker(
         run: DownloadRun?,
     ): Result {
         if (run != null) {
-            Log.w(TAG, "Download failed for ${run.fileName}", throwable)
+            Log.w(TAG, "Download failed (${throwable.javaClass.simpleName})")
             persistRun(run)
         } else {
-            Log.w(TAG, "Download failed before the attempt started", throwable)
+            Log.w(TAG, "Download failed before the attempt started (${throwable.javaClass.simpleName})")
         }
 
         /*
@@ -178,6 +182,7 @@ class DownloadWorker(
             val descriptor = backendService.getFilePreview(
                 accessToken = accessToken,
                 fileId = transfer.fileId,
+                revision = transfer.revision,
                 language = AppLanguage.fromCode(transfer.language),
             )
             val response = try {
@@ -413,7 +418,7 @@ class DownloadWorker(
 
         val destination = transferRepository.createPendingDownloadDestination(
             fileName = run.fileName,
-            reservedNames = reservedNames,
+            usedNames = transferRepository.downloadNames(reservedNames),
         )
 
         run.destinationUri = destination.uri.toString()
@@ -638,6 +643,7 @@ class DownloadWorker(
     )
 
     companion object {
+        private val slots = Semaphore(3)
         const val KEY_INPUT_TRANSFER_ID = "input_transfer_id"
         const val KEY_INPUT_ACCESS_TOKEN = "input_access_token"
 

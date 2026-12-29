@@ -424,8 +424,13 @@ private fun SessionPanel(
         }
     }
     if (confirmAll) {
-        LogoutDevicesSheet(
-            strings, state.accountBusy,
+        NotesConfirmationSheet(
+            icon = Icons.Outlined.Devices,
+            title = a.logoutAllConfirmTitle,
+            message = a.logoutAllConfirmBody,
+            action = a.logoutAllConfirmButton,
+            cancel = strings.common.cancel,
+            busy = state.accountBusy,
             onDismiss = { confirmAll = false },
             onConfirm = {
                 confirmAll = false
@@ -444,38 +449,6 @@ private fun SessionButton(icon: ImageVector, label: String, enabled: Boolean, on
         IconTile(icon)
         Spacer(Modifier.width(12.dp))
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-    }
-}
-
-@Composable
-private fun LogoutDevicesSheet(strings: AppStrings, busy: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    val account = strings.account
-    NotesModalBottomSheet(
-        onDismissRequest = onDismiss,
-        footer = {
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                FormAction(account.logoutAllConfirmButton, onConfirm, Modifier.fillMaxWidth(), busy, danger = true)
-                TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
-                    Text(strings.common.cancel)
-                }
-            }
-        },
-    ) {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                IconTile(Icons.Outlined.Devices, coralInk())
-                Text(account.logoutAllConfirmTitle, Modifier.weight(1f).semantics { heading() },
-                    style = MaterialTheme.typography.titleLarge)
-            }
-            Text(account.logoutAllConfirmBody, style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
     }
 }
 
@@ -541,27 +514,20 @@ private fun SecurityForm(delete: Boolean, busy: Boolean, model: NotesAppViewMode
         }
     }
     if (confirm) {
-        ConfirmAccountAction(deletion.modalTitle, deletion.modalBody, deletion.confirmSecond, strings.common.cancel,
-            busy, onDismiss = { confirm = false }) {
-            confirm = false
-            model.deleteAccount(current)
-        }
+        NotesConfirmationSheet(
+            icon = Icons.Outlined.Delete,
+            title = deletion.modalTitle,
+            message = deletion.modalBody,
+            action = deletion.confirmSecond,
+            cancel = strings.common.cancel,
+            busy = busy,
+            onDismiss = { confirm = false },
+            onConfirm = {
+                confirm = false
+                model.deleteAccount(current)
+            },
+        )
     }
-}
-
-@Composable
-private fun ConfirmAccountAction(
-    title: String, message: String, action: String, cancel: String, busy: Boolean,
-    onDismiss: () -> Unit, onConfirm: () -> Unit,
-) {
-    NotesAlertDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
-        confirmButton = {
-            TextButton(onClick = onConfirm, enabled = !busy) { Text(action, color = coralInk()) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text(cancel) } },
-        title = { Text(title) }, text = { Text(message) },
-    )
 }
 
 @Composable

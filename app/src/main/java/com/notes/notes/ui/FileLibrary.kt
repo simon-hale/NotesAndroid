@@ -1,10 +1,12 @@
 package com.notes.notes.ui
 
 import com.notes.notes.core.AppLanguage
+import com.notes.notes.core.DiskLocation
 import com.notes.notes.core.NotesUiState
 import com.notes.notes.core.SessionState
 import com.notes.notes.data.FileHit
 import com.notes.notes.data.NotesBackendService
+import com.notes.notes.data.TrashSummary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -20,8 +22,11 @@ internal data class FileResults(
     val error: String = "",
 )
 
+internal data class TrashConfirmation(val summary: TrashSummary, val purge: Boolean)
+
 internal data class LibraryPanel(
     val searching: Boolean,
+    val confirmation: TrashConfirmation? = null,
     val query: String = "",
     val active: FileResults = FileResults(),
     val trash: FileResults = FileResults(),
@@ -36,7 +41,7 @@ internal class FileLibrary(
     private val state: () -> NotesUiState,
     private val message: (Throwable) -> String,
     private val success: (String) -> Unit,
-    private val locate: suspend (Long, Long, SessionState) -> Boolean,
+    private val locate: suspend (Long, DiskLocation, SessionState) -> Boolean,
     private val refresh: () -> Unit,
 ) {
     private val current = MutableStateFlow<LibraryPanel?>(null)
@@ -73,7 +78,7 @@ internal class FileLibrary(
 
     private fun start(searching: Boolean, query: String, notice: String = "") {
         cancelSearch()
-        current.value = LibraryPanel(searching, query, notice = notice)
+        current.value = LibraryPanel(searching = searching, query = query, notice = notice)
         if (searching && query.isBlank()) return
         if (searching) load(trash = false)
         load(trash = true)
@@ -99,7 +104,7 @@ internal class FileLibrary(
                 if (request != generation || state().session != session) return@launch
                 val latest = current.value ?: return@launch
                 val rows = if (trash) latest.trash.files else latest.active.files
-                setGroup(trash, FileResults((rows + page.items).distinctBy { it.id }, page.next))
+                setGroup(trash, FileResults((rows + page.items).distinctBy { it.key }, page.next))
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (failure: Exception) {
@@ -113,7 +118,54 @@ internal class FileLibrary(
         if (trash) trashJob = job else activeJob = job
     }
 
-    fun openFile(item: FileHit) = act(item, purge = false)
+    fun askAll(purge: Boolean) = trashAction(purge, null)
+
+    fun dismissConfirmation() {
+        current.value = current.value?.copy(confirmation = null)
+    }
+
+    fun confirmAll() {
+        val pending = current.value?.confirmation ?: return
+        trashAction(pending.purge, pending.summary)
+    }
+
+    private fun trashAction(purge: Boolean, summary: TrashSummary?) {
+        val panel = current.value ?: return
+        if (panel.searching || panel.busy || panel.trash.files.isEmpty()) return
+        val session = state().session
+        val language = state().settings.language
+        val epoch = generation
+        fun valid() = epoch == generation && session == state().session
+        current.value = panel.copy(busy = true, confirmation = null, notice = "")
+        scope.launch {
+            try {
+                if (summary == null) {
+                    val fresh = service.trashSummary(session.accessToken, language)
+                    if (!valid()) return@launch
+                    if (fresh.count == 0) start(false, "")
+                    else current.value = current.value?.copy(busy = false, confirmation = TrashConfirmation(fresh, purge))
+                    return@launch
+                }
+                service.applyToTrash(session.accessToken, language, summary.snapshot, purge)
+                if (!valid()) return@launch
+                if (!purge) refresh()
+                val zh = language == AppLanguage.ZH_CN
+                val count = summary.count
+                success(if (purge) {
+                    if (zh) "已彻底删除 $count 个文件" else "Permanently deleted files · $count"
+                } else {
+                    if (zh) "已恢复 $count 个文件" else "Restored files · $count"
+                })
+                start(false, "")
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                if (valid()) start(false, "", message(error))
+            }
+        }
+    }
+
+    fun openItem(item: FileHit) = act(item, purge = false)
 
     fun purge(item: FileHit) = act(item, purge = true)
 
@@ -148,11 +200,11 @@ internal class FileLibrary(
                     success(if (zh) "已恢复「${file.name}」" else "Restored “${file.name}”")
                     file.parentId
                 }
-                val found = locate(parent, item.id, session)
+                val found = locate(parent, DiskLocation(item.id, item.directory), session)
                 if (!valid()) return@launch
                 if (found) reset() else {
                     if (restored) refresh()
-                    start(p.searching, p.query, if (zh) "文件位置已变更，请重新搜索。" else "File location changed. Search again.")
+                    start(p.searching, p.query, if (zh) "项目位置已变更，请重新搜索。" else "Item location changed. Search again.")
                 }
             } catch (cancel: CancellationException) {
                 throw cancel

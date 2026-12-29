@@ -3,6 +3,7 @@ package com.notes.notes.data
 import com.notes.notes.BuildConfig
 import com.notes.notes.core.AppLanguage
 import com.notes.notes.core.DirectoryEntry
+import com.notes.notes.core.DiskLocation
 import com.notes.notes.core.FileEntry
 import com.notes.notes.core.PathSegment
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +33,12 @@ data class DirectoryListing(
     val directories: List<DirectoryEntry>,
     val files: List<FileEntry>,
     val paths: List<PathSegment> = emptyList(),
-)
+) {
+    fun contains(parent: Long, target: DiskLocation): Boolean {
+        if (paths.lastOrNull()?.id != parent) return false
+        return if (target.directory) directories.any { it.id == target.id } else files.any { it.id == target.id }
+    }
+}
 
 internal data class FileHit(
     val id: Long,
@@ -43,9 +49,13 @@ internal data class FileHit(
     val originalPath: String,
     val deletedAt: String,
     val fuzzy: Boolean,
-)
+    val directory: Boolean,
+) {
+    val key get() = if (directory) "directory-$id" else "file-$id"
+}
 
 internal data class FilePage(val items: List<FileHit>, val next: String)
+internal data class TrashSummary(val snapshot: String, val count: Int)
 internal data class RestoredFile(val parentId: Long, val name: String)
 
 data class RootDirectoryResult(
@@ -324,8 +334,34 @@ class NotesBackendService {
         form = mapOf("id" to id.toString(), "revision" to revision, "language" to language.code),
     ).also { ensureBusinessSuccess(it) }
 
-    internal suspend fun moveToTrash(token: String, file: FileEntry, language: AppLanguage) {
-        fileAction("/api/file/trash/", token, file.id, file.revision, language)
+    internal suspend fun moveToTrash(token: String, files: List<FileEntry>, language: AppLanguage) {
+        if (files.size == 1) {
+            val file = files.single()
+            fileAction("/api/file/trash/", token, file.id, file.revision, language)
+            return
+        }
+        val items = files.joinToString(",") { "${it.id}:${it.revision}" }
+        ensureBusinessSuccess(requestJson(
+            path = "/api/file/trash-batch/", method = "POST", bearerToken = token,
+            form = mapOf("items" to items, "language" to language.code),
+        ))
+    }
+
+    internal suspend fun trashSummary(token: String, language: AppLanguage): TrashSummary {
+        val response = requestJson(
+            path = "/api/file/trash-summary/", method = "POST", bearerToken = token,
+            form = mapOf("language" to language.code),
+        )
+        ensureBusinessSuccess(response)
+        return TrashSummary(response.getString("snapshot"), response.getInt("count"))
+    }
+
+    internal suspend fun applyToTrash(token: String, language: AppLanguage, snapshot: String, purge: Boolean) {
+        ensureBusinessSuccess(requestJson(
+            path = if (purge) "/api/file/delete-all/" else "/api/file/restore-all/",
+            method = "POST", bearerToken = token,
+            form = mapOf("snapshot" to snapshot, "language" to language.code),
+        ))
     }
 
     internal suspend fun purge(token: String, item: FileHit, language: AppLanguage) {
@@ -343,7 +379,7 @@ class NotesBackendService {
         val json = requestJson(
             path = "/api/file/search/", method = "POST", bearerToken = token,
             form = mapOf(
-                "language" to language.code, "scope" to if (trash) "trash" else "active",
+                "language" to language.code, "scope" to if (trash) "trash" else "disk",
                 "q" to query, "cursor" to cursor,
             ),
         )
@@ -352,7 +388,8 @@ class NotesBackendService {
         val items = List(rows.length()) { index ->
             val row = rows.getJSONObject(index)
             FileHit(
-                id = row.getLong("id"), name = row.getString("name"), revision = row.getString("revision"),
+                id = row.getLong("id"), name = row.getString("name"), revision = row.optString("revision"),
+                directory = !trash && row.optBoolean("directory"),
                 parentId = if (trash) null else row.getLong("parentId"),
                 path = row.getString("path"), originalPath = row.optString("originalPath"),
                 deletedAt = row.optString("deletedAt"), fuzzy = row.optBoolean("fuzzy"),
@@ -365,6 +402,7 @@ class NotesBackendService {
         accessToken: String,
         fileId: Long,
         language: AppLanguage,
+        revision: String = "",
     ): FilePreviewDescriptor {
         val json = requestJson(
             path = "/api/file/url/",
@@ -373,7 +411,7 @@ class NotesBackendService {
             form = mapOf(
                 "id" to fileId.toString(),
                 "language" to language.code,
-            ),
+            ) + if (revision.isEmpty()) emptyMap() else mapOf("revision" to revision),
         )
         ensureBusinessSuccess(json)
         return FilePreviewDescriptor(
@@ -821,7 +859,7 @@ class NotesBackendService {
             instanceFollowRedirects = false
             requestMethod = method
             connectTimeout = 15_000
-            readTimeout = if (path == "/api/file/insert/") 180_000 else 30_000
+            readTimeout = if (path == "/api/file/insert/" || path == "/api/file/restore-all/") 180_000 else 30_000
             setRequestProperty("Accept", "application/json")
             if (!bearerToken.isNullOrBlank()) {
                 setRequestProperty("Authorization", "Bearer $bearerToken")

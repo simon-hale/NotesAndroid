@@ -165,7 +165,11 @@ data class DownloadTransfer(
     val phase: DownloadPhase,
     val notice: TransferNotice,
     val createdAt: Long,
+    val revision: String = "",
 ) {
+    // Existing tasks created before revision pinning have no revision.
+    fun conflictsWithRevision(selected: String) =
+        selected.isNotEmpty() && revision.isNotEmpty() && selected != revision
 
     /**
      * The state one running attempt publishes.
