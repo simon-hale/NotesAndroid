@@ -1,5 +1,7 @@
 package com.notes.notes.ui.screens
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -22,6 +24,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.notes.notes.data.FileHit
 import com.notes.notes.ui.FileLibrary
@@ -34,7 +38,7 @@ internal fun FileLibraryPanel(library: FileLibrary) {
     val panel = state ?: return
     var target by remember { mutableStateOf<FileHit?>(null) }
     if (panel.searching) {
-        SearchSheet(panel, library)
+        SearchWindow(panel, library)
     } else {
         NotesModalBottomSheet(
             onDismissRequest = library::dismiss,
@@ -105,59 +109,66 @@ internal fun FileLibraryPanel(library: FileLibrary) {
 }
 
 @Composable
-private fun SearchSheet(panel: LibraryPanel, library: FileLibrary) {
+private fun SearchWindow(panel: LibraryPanel, library: FileLibrary) {
     var trash by rememberSaveable { mutableStateOf(false) }
     val requester = remember { FocusRequester() }
-    NotesModalBottomSheet(
+    Dialog(
         onDismissRequest = library::dismiss,
-        scrollBody = false,
-        allowDismiss = !panel.busy,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         val focus = LocalFocusManager.current
-        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
-            TextField(
-                value = panel.query, onValueChange = { trash = false; library.search(it) },
-                modifier = Modifier.fillMaxWidth().focusRequester(requester),
-                singleLine = true, readOnly = panel.busy, shape = RoundedCornerShape(20.dp),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-                placeholder = { Text(notesLabel("搜索文件和目录", "Files and folders")) },
-                leadingIcon = { Icon(Icons.Outlined.Search, null) },
-                trailingIcon = {
-                    IconButton(onClick = library::dismiss, enabled = !panel.busy) {
-                        Icon(Icons.Outlined.Close, notesLabel("关闭", "Close"))
-                    }
-                },
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
-                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                ),
-            )
-            if (panel.query.isBlank()) {
-                Text(notesLabel("空格分隔多个关键词，支持跳字和长词纠错。",
-                    "Separate words with spaces. Gaps and minor typos in longer words are supported."),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
-            } else {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
-                    listOf(false, true).forEach { tab ->
-                        val group = if (tab) panel.trash else panel.active
-                        val label = if (tab) notesLabel("回收站", "Trash") else notesLabel("网盘", "My drive")
-                        val suffix = when {
-                            group.loading -> " …"
-                            group.error.isNotBlank() -> " !"
-                            group.next.isNotEmpty() -> " ${group.files.size}+"
-                            else -> " ${group.files.size}"
+        Box(
+            modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 12.dp, vertical = 10.dp),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Box(Modifier.matchParentSize().clickable(
+                interactionSource = remember { MutableInteractionSource() }, indication = null,
+                enabled = !panel.busy, onClickLabel = notesLabel("关闭", "Close"), onClick = library::dismiss,
+            ))
+            Column(
+                Modifier.widthIn(max = 660.dp).fillMaxWidth().heightIn(max = 680.dp)
+                    .notesGlass(GlassRole.Sheet, RoundedCornerShape(28.dp))
+                    .blockPointerPassthrough().padding(10.dp),
+            ) {
+                TextField(
+                    value = panel.query, onValueChange = { trash = false; library.search(it) },
+                    modifier = Modifier.fillMaxWidth().focusRequester(requester),
+                    singleLine = true, readOnly = panel.busy, shape = RoundedCornerShape(20.dp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+                    placeholder = { Text(notesLabel("搜索文件和目录", "Files and folders")) },
+                    leadingIcon = { Icon(Icons.Outlined.Search, null) },
+                    trailingIcon = {
+                        IconButton(onClick = library::dismiss, enabled = !panel.busy) {
+                            Icon(Icons.Outlined.Close, notesLabel("关闭", "Close"))
                         }
-                        FilterChip(
-                            selected = trash == tab, enabled = !panel.busy,
-                            onClick = { trash = tab; focus.clearFocus() },
-                            label = { Text(label + suffix) },
-                        )
+                    },
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                    ),
+                )
+                if (panel.query.isNotBlank()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
+                        listOf(false, true).forEach { tab ->
+                            val group = if (tab) panel.trash else panel.active
+                            val label = if (tab) notesLabel("回收站", "Trash") else notesLabel("网盘", "My drive")
+                            val suffix = when {
+                                group.loading -> " …"
+                                group.error.isNotBlank() -> " !"
+                                group.next.isNotEmpty() -> " ${group.files.size}+"
+                                else -> " ${group.files.size}"
+                            }
+                            FilterChip(
+                                selected = trash == tab, enabled = !panel.busy,
+                                onClick = { trash = tab; focus.clearFocus() },
+                                label = { Text(label + suffix) },
+                            )
+                        }
                     }
+                    key(panel.query, trash) { Results(panel, library, trash) }
                 }
-                key(panel.query, trash) { Results(panel, library, trash) }
             }
         }
         LaunchedEffect(Unit) { requester.requestFocus() }

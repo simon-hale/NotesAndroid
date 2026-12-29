@@ -32,7 +32,7 @@ Complete the [backend upgrade](https://github.com/simon-hale/NotesBackend#instal
 
 - Long-press a file or tap **Select files** to select multiple files in the current folder. Use Back to cancel. Moving to Trash requires confirmation and runs in batches of up to 200 files.
 - Batch downloads add individual tasks to the download drawer, skipping existing tasks. Up to three workers transfer files concurrently. Local names already in use or reserved by pending tasks get a suffix such as ` (1)` before the extension. If the selected revision changes, remove the stale task and select the updated file.
-- The search sheet lists files and folders together and keeps Trash separate. Use space-separated keywords, ordered abbreviations or minor typo corrections for longer words. Tap a result to highlight it in its parent folder. Groups load up to 24 items per page.
+- The floating search panel lists files and folders together and keeps Trash separate. Use space-separated keywords, ordered abbreviations or minor typo corrections for longer words. Tap a result to highlight it in its parent folder. Groups load up to 24 items per page.
 - The Trash sheet supports individual restore and permanent deletion. **Restore all** and **Empty Trash** include every page. If the contents change before confirmation, review them again.
 - If another device deletes the current folder, refresh shows an error. Tap Home to reload the root.
 - Resolve unfinished uploads before deleting the account. Account deletion also removes all files in Trash.
