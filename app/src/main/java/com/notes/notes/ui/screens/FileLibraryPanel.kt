@@ -220,7 +220,11 @@ private fun ColumnScope.Results(
                     }
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         TextButton(onClick = open, enabled = !panel.busy) {
-                            Text(if (trash) notesLabel("恢复并定位", "Restore & locate") else notesLabel("定位", "Locate"))
+                            Text(when {
+                                trash -> notesLabel("恢复并定位", "Restore & locate")
+                                item.directory -> notesLabel("打开", "Open")
+                                else -> notesLabel("定位", "Locate")
+                            })
                         }
                         if (ask != null) {
                             TextButton(onClick = { ask(item) }, enabled = !panel.busy) {

@@ -146,13 +146,17 @@ fun DiskScreen(
     val listState = rememberLazyListState()
     val landscape = isLandscapeWindow()
     val location = uiState.disk.location
+    val locatedFileId = location?.takeUnless { it.directory }?.id
     LaunchedEffect(location) {
         if (location == null) return@LaunchedEffect
-        val index = if (location.directory) uiState.disk.directories.indexOfFirst { it.id == location.id }
-            else uiState.disk.files.indexOfFirst { it.id == location.id }
-        if (index >= 0) {
-            listState.scrollToItem(if (location.directory) index else uiState.disk.directories.size + index)
-            kotlinx.coroutines.delay(3200)
+        if (location.directory) {
+            listState.scrollToItem(0)
+        } else {
+            val index = uiState.disk.files.indexOfFirst { it.id == location.id }
+            if (index >= 0) {
+                listState.scrollToItem(uiState.disk.directories.size + index)
+                kotlinx.coroutines.delay(3200)
+            }
         }
         viewModel.clearLocation(location)
     }
@@ -455,7 +459,6 @@ fun DiskScreen(
                             ) {
                                 DirectoryCard(
                                     directory = directory,
-                                    located = location?.directory == true && location.id == directory.id,
                                     selecting = selecting,
                                     onOpen = { viewModel.openDirectory(directory) },
                                     onRename = { renameDirectoryTarget = directory; renameDraft = directory.name },
@@ -500,11 +503,9 @@ fun DiskScreen(
                             ) {
                                 FileCard(
                                     file = file, selecting = selecting,
-                                    selected = when {
-                                        selecting -> file.id in chosen
-                                        location != null -> !location.directory && location.id == file.id
-                                        else -> uiState.reading.selectedFile?.id == file.id
-                                    },
+                                    located = !selecting && locatedFileId == file.id,
+                                    selected = if (selecting) file.id in chosen
+                                        else locatedFileId == null && uiState.reading.selectedFile?.id == file.id,
                                     onSelect = {
                                         if (!selecting) viewModel.selectReadingFile(file)
                                         else selection = if (file.id in chosen) chosen - file.id else chosen + file.id
@@ -909,7 +910,6 @@ private fun DiskLazyEntryContainer(globalIndex: Int, totalCount: Int, content: @
 @Composable
 private fun DirectoryCard(
     directory: DirectoryEntry,
-    located: Boolean,
     selecting: Boolean,
     onOpen: () -> Unit,
     onRename: () -> Unit,
@@ -918,7 +918,6 @@ private fun DirectoryCard(
     val dark = MaterialTheme.colorScheme.surface.luminance() < .5f
     SectionRow(
         title = directory.name,
-        selected = located && !selecting,
         icon = Icons.Outlined.Folder,
         iconTint = if (dark) Color(0xFF86BEFA) else Color(0xFF246AAE),
         scrollableTitle = true,
@@ -930,6 +929,7 @@ private fun DirectoryCard(
 private fun FileCard(
     file: FileEntry,
     selecting: Boolean,
+    located: Boolean,
     onLongClick: (() -> Unit)?,
     selected: Boolean,
     onSelect: () -> Unit,
@@ -943,6 +943,7 @@ private fun FileCard(
         title = file.name,
         icon = icon,
         iconTint = tint,
+        located = located,
         selected = selected,
         scrollableTitle = true,
         onClick = onSelect, onLongClick = onLongClick,

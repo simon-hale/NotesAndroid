@@ -13,12 +13,20 @@ class LibraryLocationTest {
         val folder = file.copy(revision = "", directory = true)
         assertEquals(listOf(file, folder), listOf(file, folder, file).distinctBy { it.key })
 
-        val listing = DirectoryListing(listOf(DirectoryEntry(7, "notes")), emptyList(), listOf(PathSegment(0, 2, "root")))
-        assertTrue(listing.contains(2, DiskLocation(7, true)))
-        assertFalse(listing.contains(2, DiskLocation(7, false)))
-        assertFalse(listing.contains(3, DiskLocation(7, true)))
-        val moved = listing.copy(directories = emptyList(), files = listOf(FileEntry(7, "notes", "", "", "")))
-        assertFalse(moved.contains(2, DiskLocation(7, true)))
-        assertTrue(moved.contains(2, DiskLocation(7, false)))
+        val root = PathSegment(0, 2, "root")
+        val parent = DirectoryListing(listOf(DirectoryEntry(7, "notes")), emptyList(), listOf(root))
+        val fileTarget = DiskLocation(7, false)
+        val folderTarget = DiskLocation(7, true)
+        assertFalse(parent.matchesLocation(2, fileTarget))
+        assertFalse(parent.matchesLocation(2, folderTarget))
+        val both = parent.copy(files = listOf(FileEntry(7, "notes", "", "", "")))
+        assertTrue(both.matchesLocation(2, fileTarget))
+        assertFalse(both.matchesLocation(3, fileTarget))
+
+        val opened = DirectoryListing(emptyList(), emptyList(), listOf(root, PathSegment(1, 7, "notes")))
+        assertTrue(opened.matchesLocation(2, folderTarget))
+        assertFalse(opened.matchesLocation(3, folderTarget))
+        assertFalse(opened.matchesLocation(2, fileTarget))
+        assertFalse(opened.copy(paths = emptyList()).matchesLocation(2, folderTarget))
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -729,6 +730,7 @@ internal fun SectionRow(
     iconTint: Color = MaterialTheme.colorScheme.primary,
     subtitle: String? = null,
     selected: Boolean = false,
+    located: Boolean = false,
     scrollableTitle: Boolean = false,
     onClick: (() -> Unit)? = null,
     format: String? = null,
@@ -744,11 +746,24 @@ internal fun SectionRow(
             onClick = onClick, onLongClick = onLongClick)
         else -> Modifier.clickable(source, null, role = Role.Button, onClick = onClick)
     }.notesFeedback(source, NotesGroupShape, shrink = 1f)
-    val fill = if (selected) colors.primary.copy(alpha = .10f) else Color.Transparent
+    val highlight = when {
+        located -> {
+            val contrast = LocalHighContrast.current
+            val dark = colors.surface.luminance() < .5f
+            Modifier.background(colors.primary.copy(alpha = if (dark) .10f else .065f))
+                .border(
+                    if (contrast) 2.dp else 1.5.dp,
+                    colors.primary.copy(alpha = if (contrast) .85f else .48f),
+                    NotesGroupShape,
+                )
+        }
+        selected -> Modifier.background(colors.primary.copy(alpha = .10f))
+        else -> Modifier
+    }
     BoxWithConstraints(
         Modifier.fillMaxWidth().semantics { if (selected) isSelected = true }
             .padding(horizontal = 4.dp, vertical = 3.dp)
-            .clip(NotesGroupShape).background(fill).then(interaction),
+            .clip(NotesGroupShape).then(highlight).then(interaction),
     ) {
         val scale = LocalDensity.current.fontScale
         // Leave enough room for a full timestamp at the user's font size.

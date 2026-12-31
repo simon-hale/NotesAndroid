@@ -34,9 +34,12 @@ data class DirectoryListing(
     val files: List<FileEntry>,
     val paths: List<PathSegment> = emptyList(),
 ) {
-    fun contains(parent: Long, target: DiskLocation): Boolean {
-        if (paths.lastOrNull()?.id != parent) return false
-        return if (target.directory) directories.any { it.id == target.id } else files.any { it.id == target.id }
+    fun matchesLocation(parent: Long, target: DiskLocation): Boolean {
+        return if (target.directory) {
+            paths.lastOrNull()?.id == target.id && paths.getOrNull(paths.lastIndex - 1)?.id == parent
+        } else {
+            paths.lastOrNull()?.id == parent && files.any { it.id == target.id }
+        }
     }
 }
 

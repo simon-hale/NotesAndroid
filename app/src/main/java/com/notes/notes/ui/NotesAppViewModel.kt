@@ -3679,8 +3679,9 @@ class NotesAppViewModel(application: Application) : AndroidViewModel(application
     }
 
     private suspend fun locateItem(parent: Long, target: DiskLocation, session: SessionState): Boolean {
-        val listing = backendService.loadDirectory(session.accessToken, parent, _uiState.value.settings.language)
-        if (sessionResetInProgress || session != _uiState.value.session || !listing.contains(parent, target)) return false
+        val directoryId = if (target.directory) target.id else parent
+        val listing = backendService.loadDirectory(session.accessToken, directoryId, _uiState.value.settings.language)
+        if (sessionResetInProgress || session != _uiState.value.session || !listing.matchesLocation(parent, target)) return false
         val token = ++latestDiskRequestToken
         val disk = _uiState.value.disk
         updateDirectoryState(listing.paths, listing, disk.directorySortDirection,
